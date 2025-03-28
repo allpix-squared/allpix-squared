@@ -20,6 +20,7 @@
 #include "tools/field_parser.h"
 
 #include "objects/DepositedCharge.hpp"
+#include "objects/PixelCharge.hpp"
 
 namespace allpix {
     /**
@@ -64,5 +65,8 @@ namespace allpix {
 
         // Mapping table of a 5x5 pixel grid
         DetectorField<std::array<double, 25>, 25> mapping_table_;
+
+        // Statistical information
+        std::atomic<unsigned int> total_transferred_charges_{};
     };
 } // namespace allpix
