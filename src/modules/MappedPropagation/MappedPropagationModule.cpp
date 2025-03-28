@@ -40,6 +40,15 @@ MappedPropagationModule::MappedPropagationModule(Configuration& config,
 
     charge_per_step_ = config_.get<unsigned int>("charge_per_step");
     max_charge_groups_ = config_.get<unsigned int>("max_charge_groups");
+
+    // Set default for charge carrier propagation:
+    config_.setDefault<bool>("propagate_holes", false);
+    if(config_.get<bool>("propagate_holes")) {
+        propagate_type_ = CarrierType::HOLE;
+        LOG(INFO) << "Holes are chosen for propagation. Electrons are therefore not propagated.";
+    } else {
+        propagate_type_ = CarrierType::ELECTRON;
+    }
 }
 
 void MappedPropagationModule::initialize() {
@@ -114,8 +123,12 @@ void MappedPropagationModule::run(Event* event) {
     // Loop over all deposits for propagation
     for(const auto& deposit : deposits_message->getData()) {
 
+        // Selection of charge carrier:
+        if(deposit.getType() != propagate_type_) {
+            continue;
+        }
+
         // Fetch type, initial position and pixel index:
-        const auto type = deposit.getType();
         const auto position = deposit.getLocalPosition();
         const auto [xpixel, ypixel] = model_->getPixelIndex(position);
 
