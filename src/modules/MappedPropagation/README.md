@@ -6,7 +6,7 @@ description: "Mapping charge deposition locations to pixels"
 module_status: "Immature"
 module_maintainers: ["Simon Spannagel (<simon.spannagel@cern.ch>)"]
 module_inputs: ["DepositedCharge"]
-module_outputs: ["PixelCharge"]
+module_outputs: ["PropagatedCharge"]
 ---
 
 ## Description

@@ -113,10 +113,8 @@ void MappedPropagationModule::initialize() {
 void MappedPropagationModule::run(Event* event) {
     auto deposits_message = messenger_->fetchMessage<DepositedChargeMessage>(this, event);
 
-    // Find corresponding pixels for all deposited charges
-    LOG(TRACE) << "Transferring charges to pixels";
-    unsigned int transferred_charges_count = 0;
-    std::map<Pixel::Index, size_t> pixel_map;
+    // Create vector of propagated charges to output
+    std::vector<PropagatedCharge> propagated_charges;
 
     allpix::uniform_real_distribution<double> uniform_distribution(0, 1);
 
@@ -178,31 +176,25 @@ void MappedPropagationModule::run(Event* event) {
                 continue;
             }
 
-            // Add the charge to the map of hit pixels
-            Pixel::Index pixel_index(xpixel + x, ypixel + y);
-            pixel_map[pixel_index] += charge_per_step;
+            // Locate propagated charges in the center of the pixel, just below the surface
+            auto local_position = model_->getPixelCenter(xpixel + x, ypixel + y).SetZ(model_->getSensorSize().Z() / 2.01);
+            auto global_position = detector_->getGlobalPosition(local_position);
+            // Create a new propagated charge and add it to the list
+            propagated_charges.emplace_back(local_position,
+                                            global_position,
+                                            deposit.getType(),
+                                            charge_per_step,
+                                            deposit.getLocalTime(),
+                                            deposit.getGlobalTime(),
+                                            CarrierState::HALTED,
+                                            &deposit);
         }
     }
+    // Create a new message with propagated charges
+    auto propagated_charge_message = std::make_shared<PropagatedChargeMessage>(std::move(propagated_charges), detector_);
 
-    // Create pixel charges
-    LOG(TRACE) << "Combining charges at same pixel";
-    std::vector<PixelCharge> pixel_charges;
-    for(auto& pixel_index_charge : pixel_map) {
-        // Get pixel object from detector
-        auto pixel = detector_->getPixel(pixel_index_charge.first.x(), pixel_index_charge.first.y());
-
-        // FIXME this bears no reference to the originating charges
-        pixel_charges.emplace_back(pixel, pixel_index_charge.second);
-        LOG(DEBUG) << "Set of " << pixel_index_charge.second << " charges combined at " << pixel.getIndex();
-    }
-
-    // Writing summary and update statistics
-    LOG(INFO) << "Transferred " << transferred_charges_count << " charges to " << pixel_map.size() << " pixels";
-    total_transferred_charges_ += transferred_charges_count;
-
-    // Dispatch message of pixel charges
-    auto pixel_message = std::make_shared<PixelChargeMessage>(pixel_charges, detector_);
-    messenger_->dispatchMessage(this, pixel_message, event);
+    // Dispatch the message with propagated charges
+    messenger_->dispatchMessage(this, std::move(propagated_charge_message), event);
 }
 
 /**

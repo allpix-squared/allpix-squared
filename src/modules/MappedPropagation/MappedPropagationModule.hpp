@@ -72,8 +72,5 @@ namespace allpix {
         unsigned int charge_per_step_{};
         unsigned int max_charge_groups_{};
         CarrierType propagate_type_;
-
-        // Statistical information
-        std::atomic<unsigned int> total_transferred_charges_{};
     };
 } // namespace allpix
