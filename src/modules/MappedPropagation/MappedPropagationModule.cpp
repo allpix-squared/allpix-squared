@@ -11,9 +11,11 @@
 
 #include "MappedPropagationModule.hpp"
 
+#include <algorithm>
 #include <string>
 #include <utility>
 
+#include "core/utils/distributions.h"
 #include "core/utils/log.h"
 
 using namespace allpix;
@@ -27,10 +29,17 @@ MappedPropagationModule::MappedPropagationModule(Configuration& config,
     allow_multithreading();
 
     // Initialize charge propagation mapping table:
-    mapping_table_.setModel(detector_->getModel());
+    model_ = detector_->getModel();
+    mapping_table_.setModel(model_);
 
     // Messages: register for deposited charge messages
     messenger_->bindSingle<DepositedChargeMessage>(this, MsgFlags::REQUIRED);
+
+    config_.setDefault<unsigned int>("charge_per_step", 10);
+    config_.setDefault<unsigned int>("max_charge_groups", 1000);
+
+    charge_per_step_ = config_.get<unsigned int>("charge_per_step");
+    max_charge_groups_ = config_.get<unsigned int>("max_charge_groups");
 }
 
 void MappedPropagationModule::initialize() {
@@ -98,42 +107,83 @@ void MappedPropagationModule::run(Event* event) {
     // Find corresponding pixels for all deposited charges
     LOG(TRACE) << "Transferring charges to pixels";
     unsigned int transferred_charges_count = 0;
-    std::map<Pixel::Index, std::vector<const DepositedCharge*>> pixel_map;
+    std::map<Pixel::Index, size_t> pixel_map;
+
+    allpix::uniform_real_distribution<double> uniform_distribution(0, 1);
 
     // Loop over all deposits for propagation
     for(const auto& deposit : deposits_message->getData()) {
 
-        // fetch type and initial position
+        // Fetch type, initial position and pixel index:
         const auto type = deposit.getType();
-        const auto initial_position = deposit.getLocalPosition();
+        const auto position = deposit.getLocalPosition();
+        const auto [xpixel, ypixel] = model_->getPixelIndex(position);
 
-        // Get target map for the position:
-        const auto target_map = mapping_table_.get(initial_position);
+        // Get target map for the position and build cumulative probability:
+        double probability = 0;
+        auto map = mapping_table_.get(position);
+        const auto sum = std::reduce(map.begin(), map.end(), 0.0);
+        std::for_each(map.begin(), map.end(), [&](auto& elem) {
+            elem += probability;
+            probability = elem;
+            elem /= sum;
+        });
 
-        // Calculate which pixel:
-        Pixel::Index pixel_index;
-        LOG(TRACE) << "Set of " << deposit.getCharge() << " deposited charges at "
-                   << Units::display(initial_position, {"mm", "um"}) << " brought to pixel " << pixel_index;
+        // Loop over all charges in the deposit
+        unsigned int charges_remaining = deposit.getCharge();
+        LOG(DEBUG) << "Set of charge carriers (" << deposit.getType() << ") on "
+                   << Units::display(deposit.getLocalPosition(), {"mm", "um"});
 
-        // Add the pixel the list of hit pixels
-        pixel_map[pixel_index].emplace_back(&deposit);
+        auto charge_per_step = charge_per_step_;
+        if(max_charge_groups_ > 0 && deposit.getCharge() / charge_per_step > max_charge_groups_) {
+            charge_per_step = static_cast<unsigned int>(ceil(static_cast<double>(deposit.getCharge()) / max_charge_groups_));
+            LOG(INFO) << "Deposited charge: " << deposit.getCharge()
+                      << ", which exceeds the maximum number of charge groups allowed. Increasing charge_per_step to "
+                      << charge_per_step << " for this deposit.";
+        }
+
+        while(charges_remaining > 0) {
+            // Define number of charges to be propagated and remove charges of this step from the total
+            if(charge_per_step > charges_remaining) {
+                charge_per_step = charges_remaining;
+            }
+            charges_remaining -= charge_per_step;
+
+            // Determine bin this charge group lands in:
+            const auto bin = std::lower_bound(map.begin(), map.end(), uniform_distribution(event->getRandomEngine()));
+            if(bin == map.end()) {
+                continue;
+            }
+
+            auto i = std::distance(map.begin(), bin);
+            const auto x = static_cast<int>(i % 5) - 2;
+            const auto y = static_cast<int>(i / 5) - 2;
+            LOG(TRACE) << "Assigning charge " << charge_per_step << " to bin " << i << " / pixel " << x << "," << y;
+
+            // Ignore if out of pixel grid
+            if(!model_->isWithinMatrix(xpixel + x, ypixel + y)) {
+                LOG(TRACE) << "Skipping set of " << charge_per_step << " propagated charges at "
+                           << Units::display(position, {"mm", "um"}) << " because their assigned pixel (" << (xpixel + x)
+                           << "," << (ypixel + y) << ") is outside the grid";
+                continue;
+            }
+
+            // Add the charge to the map of hit pixels
+            Pixel::Index pixel_index(xpixel + x, ypixel + y);
+            pixel_map[pixel_index] += charge_per_step;
+        }
     }
 
     // Create pixel charges
     LOG(TRACE) << "Combining charges at same pixel";
     std::vector<PixelCharge> pixel_charges;
     for(auto& pixel_index_charge : pixel_map) {
-        long charge = 0;
-        for(auto& deposit : pixel_index_charge.second) {
-            charge += deposit->getSign() * deposit->getCharge();
-        }
-
         // Get pixel object from detector
         auto pixel = detector_->getPixel(pixel_index_charge.first.x(), pixel_index_charge.first.y());
 
         // FIXME this bears no reference to the originating charges
-        pixel_charges.emplace_back(pixel, charge);
-        LOG(DEBUG) << "Set of " << charge << " charges combined at " << pixel.getIndex();
+        pixel_charges.emplace_back(pixel, pixel_index_charge.second);
+        LOG(DEBUG) << "Set of " << pixel_index_charge.second << " charges combined at " << pixel.getIndex();
     }
 
     // Writing summary and update statistics

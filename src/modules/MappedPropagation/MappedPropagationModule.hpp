@@ -54,6 +54,8 @@ namespace allpix {
     private:
         // Pointers to the central geometry manager and the messenger for interaction with the framework core:
         std::shared_ptr<Detector> detector_;
+        std::shared_ptr<DetectorModel> model_;
+
         Messenger* messenger_;
 
         /**
@@ -64,7 +66,11 @@ namespace allpix {
         static FieldParser<double> field_parser_;
 
         // Mapping table of a 5x5 pixel grid
-        DetectorField<std::array<double, 25>, 25> mapping_table_;
+        DetectorField<FieldTable, 25> mapping_table_;
+
+        // Configuration
+        unsigned int charge_per_step_{};
+        unsigned int max_charge_groups_{};
 
         // Statistical information
         std::atomic<unsigned int> total_transferred_charges_{};
