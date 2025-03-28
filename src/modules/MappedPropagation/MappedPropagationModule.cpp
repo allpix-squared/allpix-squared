@@ -132,20 +132,19 @@ void MappedPropagationModule::run(Event* event) {
         const auto position = deposit.getLocalPosition();
         const auto [xpixel, ypixel] = model_->getPixelIndex(position);
 
-        // Get target map for the position and build cumulative probability:
-        double probability = 0;
+        // Get target map for the position and build cumulative probability array:
+        double cumulative_probability = 0;
         auto map = mapping_table_.get(position);
         const auto sum = std::reduce(map.begin(), map.end(), 0.0);
         std::for_each(map.begin(), map.end(), [&](auto& elem) {
-            elem += probability;
-            probability = elem;
+            elem += cumulative_probability;
+            cumulative_probability = elem;
             elem /= sum;
         });
 
         // Loop over all charges in the deposit
         unsigned int charges_remaining = deposit.getCharge();
-        LOG(DEBUG) << "Set of charge carriers (" << deposit.getType() << ") on "
-                   << Units::display(deposit.getLocalPosition(), {"mm", "um"});
+        LOG(DEBUG) << "Set of charge carriers (" << deposit.getType() << ") on " << Units::display(position, {"mm", "um"});
 
         auto charge_per_step = charge_per_step_;
         if(max_charge_groups_ > 0 && deposit.getCharge() / charge_per_step > max_charge_groups_) {
@@ -157,13 +156,11 @@ void MappedPropagationModule::run(Event* event) {
 
         while(charges_remaining > 0) {
             // Define number of charges to be propagated and remove charges of this step from the total
-            if(charge_per_step > charges_remaining) {
-                charge_per_step = charges_remaining;
-            }
+            charge_per_step = std::min(charge_per_step, charges_remaining);
             charges_remaining -= charge_per_step;
 
             // Determine bin this charge group lands in:
-            const auto bin = std::lower_bound(map.begin(), map.end(), uniform_distribution(event->getRandomEngine()));
+            auto* bin = std::lower_bound(map.begin(), map.end(), uniform_distribution(event->getRandomEngine()));
             if(bin == map.end()) {
                 continue;
             }
