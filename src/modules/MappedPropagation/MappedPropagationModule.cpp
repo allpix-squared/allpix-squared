@@ -26,6 +26,9 @@ MappedPropagationModule::MappedPropagationModule(Configuration& config,
     // Enable multithreading
     allow_multithreading();
 
+    // Initialize charge propagation mapping table:
+    mapping_table_.setModel(detector_->getModel());
+
     // Messages: register for deposited charge messages
     messenger_->bindSingle<DepositedChargeMessage>(this, MsgFlags::REQUIRED);
 }
