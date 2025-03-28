@@ -171,18 +171,15 @@ void MappedPropagationModule::run(Event* event) {
                 continue;
             }
 
-            auto i = std::distance(map.begin(), bin);
-            const auto x = static_cast<int>(i % 5) - 2;
-            const auto y = static_cast<int>(i / 5) - 2;
-            LOG(TRACE) << "Assigning charge " << charge_per_step << " to bin " << i << " / pixel " << x << "," << y;
-
             // Ignore if out of pixel grid
+            const auto [x, y] = map.getCoordinates(bin);
             if(!model_->isWithinMatrix(xpixel + x, ypixel + y)) {
                 LOG(TRACE) << "Skipping set of " << charge_per_step << " propagated charges at "
                            << Units::display(position, {"mm", "um"}) << " because their assigned pixel (" << (xpixel + x)
                            << "," << (ypixel + y) << ") is outside the grid";
                 continue;
             }
+            LOG(TRACE) << "Assigning charge " << charge_per_step << " to pixel " << xpixel + x << "," << ypixel + y;
 
             // Locate propagated charges in the center of the pixel, just below the surface
             auto local_position = model_->getPixelCenter(xpixel + x, ypixel + y).SetZ(model_->getSensorSize().Z() / 2.01);
