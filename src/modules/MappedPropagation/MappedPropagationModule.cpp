@@ -208,17 +208,6 @@ FieldData<double> MappedPropagationModule::read_field() {
         // Get field from file
         // FIXME getting warning about empty units for now
         auto field_data = field_parser_.getByFileName(config_.getPath("file_name", true));
-
-        // Check maximum/minimum values of the probability map:
-        auto elements = std::minmax_element(field_data.getData()->begin(), field_data.getData()->end());
-        if(*elements.first < 0 || *elements.second > 1) {
-            throw InvalidValueError(config_,
-                                    "file_name",
-                                    "Invalid probability values for charge carrier destination mapping, found " +
-                                        std::to_string(*elements.first) + " < p < " + std::to_string(*elements.second) +
-                                        ", expected 0 < p < 1");
-        }
-
         LOG(INFO) << "Set charge propagation mapping with " << field_data.getDimensions().at(0) << "x"
                   << field_data.getDimensions().at(1) << "x" << field_data.getDimensions().at(2) << " cells";
 
