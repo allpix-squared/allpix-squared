@@ -134,6 +134,14 @@ void MappedPropagationModule::run(Event* event) {
         double cumulative_probability = 0;
         auto map = mapping_table_.get(position);
         const auto sum = std::reduce(map.begin(), map.end(), 0.0);
+
+        // If the sum of probabilities is zero, these charge carriers are lost and not propagated:
+        if(sum < std::numeric_limits<double>::epsilon()) {
+            LOG(DEBUG) << "Skipping set of charge carriers (" << deposit.getType() << ") on "
+                       << Units::display(position, {"mm", "um"}) << " because their cumulative probability is zero";
+            continue;
+        }
+
         std::for_each(map.begin(), map.end(), [&](auto& elem) {
             elem += cumulative_probability;
             cumulative_probability = elem;
