@@ -39,6 +39,54 @@ void MappedPropagationModule::initialize() {
     if(detector_->hasDopingProfile()) {
         LOG(WARNING) << "The doping profile configured for this detector is not used by this module.";
     }
+
+    // Set mapping depth to full sensor:
+    auto model = detector_->getModel();
+    auto mapping_depth = config_.get<double>("mapping_depth", model->getSensorSize().z());
+    if(mapping_depth - model->getSensorSize().z() > 1e-9) {
+        throw InvalidValueError(config_, "mapping_depth", "mapping depth can not be larger than the sensor thickness");
+    }
+
+    // Calculate thickness domain
+    auto sensor_max_z = model->getSensorCenter().z() + model->getSensorSize().z() / 2.0;
+    auto thickness_domain = std::make_pair(sensor_max_z - mapping_depth, sensor_max_z);
+
+    // Read field mapping from configuration
+    auto field_mapping = config_.get<FieldMapping>("field_mapping");
+    LOG(DEBUG) << "Charge propagation mapping table maps to " << magic_enum::enum_name(field_mapping);
+    auto field_data = read_field();
+
+    // By default, set field scale from physical extent read from field file:
+    std::array<double, 2> field_scale{{1.0, 1.0}};
+    // Read the field scales from the configuration if the key is set:
+    if(config_.has("field_scale")) {
+        auto scales = config_.get<ROOT::Math::XYVector>("field_scale", {1.0, 1.0});
+        // FIXME Add sanity checks for scales here
+        LOG(DEBUG) << "Charge propagation mapping table will be scaled with factors " << scales;
+        field_scale = {{scales.x(), scales.y()}};
+    }
+
+    // Get the field offset in fractions of the field size, default is 0.0x0.0, i.e. no offset
+    auto offset = config_.get<ROOT::Math::XYVector>("field_offset", {0.0, 0.0});
+    if(offset.x() > 1.0 || offset.y() > 1.0) {
+        throw InvalidValueError(
+            config_,
+            "field_offset",
+            "shifting charge propagation mapping table by more than one pixel (offset > 1.0) is not allowed");
+    }
+    if(offset.x() < 0.0 || offset.y() < 0.0) {
+        throw InvalidValueError(
+            config_, "field_offset", "offsets for the charge propagation mapping table have to be positive");
+    }
+    LOG(DEBUG) << "Charge propagation mapping table has offset of " << offset << " fractions of the field size";
+
+    mapping_table_.setGrid(field_data.getData(),
+                           field_data.getDimensions(),
+                           field_data.getSize(),
+                           field_mapping,
+                           field_scale,
+                           {{offset.x(), offset.y()}},
+                           thickness_domain);
 }
 
 void MappedPropagationModule::run(Event* event) {

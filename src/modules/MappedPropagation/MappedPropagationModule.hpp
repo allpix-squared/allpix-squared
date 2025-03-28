@@ -12,10 +12,12 @@
 #include <string>
 
 #include "core/config/Configuration.hpp"
+#include "core/geometry/DetectorField.hpp"
 #include "core/geometry/DetectorModel.hpp"
 #include "core/messenger/Messenger.hpp"
 #include "core/module/Event.hpp"
 #include "core/module/Module.hpp"
+#include "tools/field_parser.h"
 
 #include "objects/DepositedCharge.hpp"
 
@@ -59,5 +61,8 @@ namespace allpix {
          */
         FieldData<double> read_field();
         static FieldParser<double> field_parser_;
+
+        // Mapping table of a 5x5 pixel grid
+        DetectorField<std::array<double, 25>, 25> mapping_table_;
     };
 } // namespace allpix
