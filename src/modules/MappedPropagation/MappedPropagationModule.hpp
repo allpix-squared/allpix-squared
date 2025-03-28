@@ -52,5 +52,12 @@ namespace allpix {
         // Pointers to the central geometry manager and the messenger for interaction with the framework core:
         std::shared_ptr<Detector> detector_;
         Messenger* messenger_;
+
+        /**
+         * @brief Read field from a file in init or apf format
+         * @return Data of the field read from file
+         */
+        FieldData<double> read_field();
+        static FieldParser<double> field_parser_;
     };
 } // namespace allpix
