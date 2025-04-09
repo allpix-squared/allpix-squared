@@ -67,6 +67,7 @@ namespace allpix {
 
         // Mapping table of a 5x5 pixel grid
         DetectorField<FieldTable, 25> mapping_table_;
+        double normalization_factor_{1.0};
 
         // Configuration
         unsigned int charge_per_step_{};

@@ -345,6 +345,7 @@ namespace allpix {
             double norm = 1.;
             try {
                 norm = std::stod(tmp);
+                LOG(DEBUG) << "Using norm value " << norm << " in file.";
             } catch(...) {
                 LOG(DEBUG) << "No norm value present in file.";
             }

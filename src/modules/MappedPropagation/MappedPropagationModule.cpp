@@ -108,6 +108,9 @@ void MappedPropagationModule::initialize() {
                            field_scale,
                            {{offset.x(), offset.y()}},
                            thickness_domain);
+    // Read normalization factor for the individual bins:
+    normalization_factor_ = field_data.getNorm();
+    LOG(INFO) << "Using probability table normalization factor of " << normalization_factor_;
 }
 
 void MappedPropagationModule::run(Event* event) {
@@ -133,19 +136,19 @@ void MappedPropagationModule::run(Event* event) {
         // Get target map for the position and build cumulative probability array:
         double cumulative_probability = 0;
         auto map = mapping_table_.get(position);
-        const auto sum = std::reduce(map.begin(), map.end(), 0.0);
 
         // If the sum of probabilities is zero, these charge carriers are lost and not propagated:
-        if(sum < std::numeric_limits<double>::epsilon()) {
+        if(std::reduce(map.begin(), map.end(), 0.0) < std::numeric_limits<double>::epsilon()) {
             LOG(DEBUG) << "Skipping set of charge carriers (" << deposit.getType() << ") on "
                        << Units::display(position, {"mm", "um"}) << " because their cumulative probability is zero";
             continue;
         }
 
         std::for_each(map.begin(), map.end(), [&](auto& elem) {
+            LOG(DEBUG) << elem;
             elem += cumulative_probability;
             cumulative_probability = elem;
-            elem /= sum;
+            elem /= normalization_factor_;
         });
 
         // Loop over all charges in the deposit
@@ -168,6 +171,9 @@ void MappedPropagationModule::run(Event* event) {
             // Determine bin this charge group lands in:
             auto* bin = std::lower_bound(map.begin(), map.end(), uniform_distribution(event->getRandomEngine()));
             if(bin == map.end()) {
+                LOG(DEBUG) << "Skipping set of charge carriers (" << deposit.getType() << ") on "
+                           << Units::display(position, {"mm", "um"}) << " because they have been lost on the way";
+
                 continue;
             }
 
