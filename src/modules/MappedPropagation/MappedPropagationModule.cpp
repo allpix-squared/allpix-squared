@@ -145,7 +145,7 @@ void MappedPropagationModule::run(Event* event) {
             continue;
         }
 
-        std::ranges::for_each(map, [&](auto& elem) {
+        std::ranges::for_each(map, [&](auto& elem) noexcept {
             elem += cumulative_probability;
             cumulative_probability = elem;
             elem /= normalization_factor_;
