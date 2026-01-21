@@ -12,6 +12,7 @@
 #include "MappedPropagationModule.hpp"
 
 #include <algorithm>
+#include <ranges>
 #include <string>
 #include <utility>
 
@@ -69,7 +70,7 @@ void MappedPropagationModule::initialize() {
     }
 
     // Calculate thickness domain
-    auto sensor_max_z = model->getSensorCenter().z() + model->getSensorSize().z() / 2.0;
+    auto sensor_max_z = model->getSensorCenter().z() + (model->getSensorSize().z() / 2.0);
     auto thickness_domain = std::make_pair(sensor_max_z - mapping_depth, sensor_max_z);
 
     // Read field mapping from configuration
@@ -119,7 +120,7 @@ void MappedPropagationModule::run(Event* event) {
     // Create vector of propagated charges to output
     std::vector<PropagatedCharge> propagated_charges;
 
-    allpix::uniform_real_distribution<double> uniform_distribution(0, 1);
+    const allpix::uniform_real_distribution<double> uniform_distribution(0, 1);
 
     // Loop over all deposits for propagation
     for(const auto& deposit : deposits_message->getData()) {
@@ -144,8 +145,7 @@ void MappedPropagationModule::run(Event* event) {
             continue;
         }
 
-        std::for_each(map.begin(), map.end(), [&](auto& elem) {
-            LOG(DEBUG) << elem;
+        std::ranges::for_each(map, [&](auto& elem) {
             elem += cumulative_probability;
             cumulative_probability = elem;
             elem /= normalization_factor_;
@@ -169,7 +169,7 @@ void MappedPropagationModule::run(Event* event) {
             charges_remaining -= charge_per_step;
 
             // Determine bin this charge group lands in:
-            auto* bin = std::lower_bound(map.begin(), map.end(), uniform_distribution(event->getRandomEngine()));
+            auto* bin = std::ranges::lower_bound(map, uniform_distribution(event->getRandomEngine()));
             if(bin == map.end()) {
                 LOG(DEBUG) << "Skipping set of charge carriers (" << deposit.getType() << ") on "
                            << Units::display(position, {"mm", "um"}) << " because they have been lost on the way";
