@@ -315,9 +315,24 @@ namespace allpix {
 
     /*
      * Map field template specialization of helper function for field flipping.
-     * Here, no inversion of the field components is required since the map does not rotate.
+     * When the lookup position has been mirrored, the table has to be mirrored as well.
+     * The table is stored row-major (index = 5 * (y + 2) + (x + 2)), so all flips are done in place via swaps:
+     *  - x and y: point reflection maps index i to 24 - i, i.e. the full array is reversed
+     *  - x only:  each row of five entries is reversed
+     *  - y only:  rows 0 <-> 4 and 1 <-> 3 are swapped
      */
-    template <> inline void flip_vector_components<FieldTable>(FieldTable& /*unused*/, bool /*unused*/, bool /*unused*/) {}
+    template <> inline void flip_vector_components<FieldTable>(FieldTable& table, bool x, bool y) {
+        if(x && y) {
+            std::reverse(table.begin(), table.end());
+        } else if(x) {
+            for(auto row = table.begin(); row != table.end(); row += 5) {
+                std::reverse(row, row + 5);
+            }
+        } else if(y) {
+            std::swap_ranges(table.begin(), table.begin() + 5, table.begin() + 20);
+            std::swap_ranges(table.begin() + 5, table.begin() + 10, table.begin() + 15);
+        }
+    }
 
     /*
      * Scalar field template specialization of helper function for field flipping
