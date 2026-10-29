@@ -42,12 +42,13 @@ namespace allpix {
          * @brief Initialization method of the mapped propagation
          *
          * This method reads in the lookup table containing the mapping from sensor voxels to the pixel matrix which will be
-         * applied throughout thesimulation
+         * applied throughout the simulation
          */
         void initialize() override;
 
         /**
-         * @brief Run method of the modulemodule_outputs: ["PixelCharge"]
+         * @brief Run method of the module
+         * @param event Pointer to the event the module is running
          */
         void run(Event* event) override;
 

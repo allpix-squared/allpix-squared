@@ -62,7 +62,7 @@ void MappedPropagationModule::initialize() {
         LOG(WARNING) << "The doping profile configured for this detector is not used by this module.";
     }
 
-    // Set mapping depth to full sensor:
+    // Set mapping depth to full sensor as default:
     auto model = detector_->getModel();
     auto mapping_depth = config_.get<double>("mapping_depth", model->getSensorSize().z());
     if(mapping_depth - model->getSensorSize().z() > 1e-9) {

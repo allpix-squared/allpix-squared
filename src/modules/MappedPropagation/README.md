@@ -36,8 +36,8 @@ as for other propagation modules.
 * `mapping_depth` : Thickness the loaded propagation covers. The depth of the externally provided map may be smaller than the field depth. Defaults to the full sensor thickness.
 * `field_mapping`: Description of the mapping of the propagation lookup table onto the sensor or pixel cell. Possible values are `SENSOR` for
   sensor-wide mapping, `PIXEL_FULL`, indicating that the map spans the full 2D plane and the field is centered around the
-  pixel center, `PIXEL_HALF_TOP` or `PIXEL_HALF_BOTTOM` indicating that the field only contains only one half-axis along `y`,
-  `HALF_LEFT` or `HALF_RIGHT` indicating that the field only contains only one half-axis along `x`, or `PIXEL_QUADRANT_I`,
+  pixel center, `PIXEL_HALF_TOP` or `PIXEL_HALF_BOTTOM` indicating that the field contains only one half-axis along `y`,
+  `HALF_LEFT` or `HALF_RIGHT` indicating that the field contains only one half-axis along `x`, or `PIXEL_QUADRANT_I`,
   `PIXEL_QUADRANT_II`, `PIXEL_QUADRANT_III`, `PIXEL_QUADRANT_IV` stating that the field only covers the respective quadrant
   of the 2D pixel plane.
 * `field_scale`:  Scaling factor of the propagation map in x- and y-direction. By default, the scaling factors are set to
