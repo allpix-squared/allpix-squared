@@ -16,8 +16,8 @@
 #include <string>
 #include <utility>
 
+#include "core/log/log.h"
 #include "core/utils/distributions.h"
-#include "core/utils/log.h"
 
 using namespace allpix;
 
