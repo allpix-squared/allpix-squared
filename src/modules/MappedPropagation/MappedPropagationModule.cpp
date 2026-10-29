@@ -187,8 +187,9 @@ void MappedPropagationModule::run(Event* event) {
             }
             LOG(TRACE) << "Assigning charge " << charge_per_step << " to pixel " << xpixel + x << "," << ypixel + y;
 
-            // Locate propagated charges in the center of the pixel, just below the surface
-            auto local_position = model_->getPixelCenter(xpixel + x, ypixel + y).SetZ(model_->getSensorSize().Z() / 2.01);
+            // Locate propagated charges in the center of the pixel, 0.1um below the surface
+            auto local_position =
+                model_->getPixelCenter(xpixel + x, ypixel + y).SetZ(model_->getSensorSize().Z() / 2 - 0.0001);
             auto global_position = detector_->getGlobalPosition(local_position);
             // Create a new propagated charge and add it to the list
             propagated_charges.emplace_back(local_position,
