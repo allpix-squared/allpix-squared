@@ -70,7 +70,7 @@ namespace allpix {
     private:
         // Control of module output settings
         bool output_plots_{}, output_pulsegraphs_{};
-        bool store_tot_{false}, store_toa_{false}, sync_event_time_{false}, ignore_polarity_{};
+        bool store_tot_{false}, store_toa_{false}, sync_event_time_{false}, ignore_polarity_{}, output_pixel_hit_with_charge_{false};
 
         DigitizerType model_;
 
