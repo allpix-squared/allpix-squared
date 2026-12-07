@@ -14,7 +14,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <math.h>
 #include <memory>
 #include <string>
 #include <utility>
@@ -45,8 +44,8 @@
 #include "core/geometry/DetectorAssembly.hpp"
 #include "core/geometry/GeometryManager.hpp"
 #include "core/geometry/RadialStripDetectorModel.hpp"
+#include "core/log/log.h"
 #include "core/module/exceptions.h"
-#include "core/utils/log.h"
 #include "core/utils/text.h"
 #include "core/utils/unit.h"
 #include "tools/geant4/geant4.h"
@@ -63,17 +62,17 @@ void DetectorConstructionG4::build(const std::shared_ptr<G4LogicalVolume>& world
     /*
     Build the individual detectors
     */
-    std::vector<std::shared_ptr<Detector>> const detectors = geo_manager_->getDetectors();
+    const std::vector<std::shared_ptr<Detector>> detectors = geo_manager_->getDetectors();
     LOG(TRACE) << "Building " << detectors.size() << " device(s)";
 
-    for(auto& detector : detectors) {
+    for(const auto& detector : detectors) {
         // Material budget:
         double total_material_budget = 0;
 
         // Get pointer to the model of the detector
         auto model = detector->getModel();
 
-        std::string const name = detector->getName();
+        const std::string name = detector->getName();
         LOG(DEBUG) << "Creating Geant4 model for " << name;
         LOG(DEBUG) << " Wrapper dimensions of model: " << Units::display(model->getSize(), {"mm", "um"});
         LOG(TRACE) << " Sensor dimensions: " << Units::display(model->getSensorSize(), {"mm", "um"});
@@ -81,7 +80,7 @@ void DetectorConstructionG4::build(const std::shared_ptr<G4LogicalVolume>& world
         LOG(DEBUG) << " Global position and orientation of the detector:";
 
         // Build a radial wrapper if radial_strip model is used, otherwise build a box wrapper
-        auto radial_model = std::dynamic_pointer_cast<RadialStripDetectorModel>(model);
+        auto radial_model = std::dynamic_pointer_cast<const RadialStripDetectorModel>(model);
         if(radial_model != nullptr) {
             // Create the base cylindrical section; wider than the requested dimensions to account for the stereo angle
             auto* wrapper_base_tub = new G4Tubs("wrapper_base" + name,
@@ -129,7 +128,7 @@ void DetectorConstructionG4::build(const std::shared_ptr<G4LogicalVolume>& world
         // Get position and orientation
         auto position = detector->getPosition();
         LOG(DEBUG) << " - Position\t\t:\t" << Units::display(position, {"mm", "um"});
-        ROOT::Math::Rotation3D const orientation = detector->getOrientation();
+        const ROOT::Math::Rotation3D orientation = detector->getOrientation();
         std::vector<double> copy_vec(9);
         orientation.GetComponents(copy_vec.begin(), copy_vec.end());
         ROOT::Math::XYZPoint vx;
@@ -149,12 +148,12 @@ void DetectorConstructionG4::build(const std::shared_ptr<G4LogicalVolume>& world
         auto wrapperGeoTranslation = toG4Vector(model->getMatrixCenter() - model->getModelCenter());
         wrapperGeoTranslation += *model_translation;
         wrapperGeoTranslation *= *rotWrapper;
-        G4ThreeVector const posWrapper = toG4Vector(position) - wrapperGeoTranslation;
+        const G4ThreeVector posWrapper = toG4Vector(position) - wrapperGeoTranslation;
         geo_manager_->setExternalObject(name, "rotation_matrix", rotWrapper);
-        G4Transform3D const transform_phys(*rotWrapper, posWrapper);
+        const G4Transform3D transform_phys(*rotWrapper, posWrapper);
 
-        G4LogicalVolumeStore* log_volume_store = G4LogicalVolumeStore::GetInstance();
-        G4LogicalVolume* world_log_volume = log_volume_store->GetVolume("world_log");
+        const G4LogicalVolumeStore* log_volume_store = G4LogicalVolumeStore::GetInstance();
+        const G4LogicalVolume* world_log_volume = log_volume_store->GetVolume("world_log");
 
         if(world_log_volume == nullptr) {
             throw ModuleError("Cannot find world volume");
@@ -241,7 +240,7 @@ void DetectorConstructionG4::build(const std::shared_ptr<G4LogicalVolume>& world
         geo_manager_->setExternalObject(name, "pixel_log", pixel_log);
 
         // Create the parameterization for the pixel grid
-        std::shared_ptr<G4VPVParameterisation> pixel_param =
+        const std::shared_ptr<G4VPVParameterisation> pixel_param =
             std::make_shared<Parameterization2DG4>(model->getNPixels().x(),
                                                    model->getPixelSize().x(),
                                                    model->getPixelSize().y(),
@@ -249,7 +248,7 @@ void DetectorConstructionG4::build(const std::shared_ptr<G4LogicalVolume>& world
                                                    -model->getMatrixSize().x() / 2.0,
                                                    -model->getMatrixSize().y() / 2.0,
                                                    0);
-        geo_manager_->setExternalObject(name, "pixel_param", std::move(pixel_param));
+        geo_manager_->setExternalObject(name, "pixel_param", pixel_param);
         // WARNING: do not place the actual parameterization, only use it if we need it
 
         /**
@@ -317,7 +316,7 @@ void DetectorConstructionG4::build(const std::shared_ptr<G4LogicalVolume>& world
 
                 solids_.push_back(hole_solid);
 
-                G4Transform3D const transform(G4RotationMatrix(), toG4Vector(layer.getHoleCenter() - layer.getCenter()));
+                const G4Transform3D transform(G4RotationMatrix(), toG4Vector(layer.getHoleCenter() - layer.getCenter()));
                 auto subtraction_solid = make_shared_no_delete<G4SubtractionSolid>("support_" + name + "_subtraction_" +
                                                                                        std::to_string(support_idx),
                                                                                    support_box.get(),
@@ -389,7 +388,7 @@ void DetectorConstructionG4::build(const std::shared_ptr<G4LogicalVolume>& world
             geo_manager_->setExternalObject(name, "bumps_wrapper_log", bumps_wrapper_log);
 
             // Place the general bumps volume
-            G4ThreeVector const bumps_pos =
+            const G4ThreeVector bumps_pos =
                 toG4Vector(hybrid_chip->getBumpsOffset() +
                            ROOT::Math::XYZVector(0, 0, model->getSensorSize().z() / 2.0 - model->getModelCenter().z()));
             LOG(DEBUG) << "  - Bumps\t\t:\t" << Units::display(bumps_pos, {"mm", "um"});
@@ -425,7 +424,7 @@ void DetectorConstructionG4::build(const std::shared_ptr<G4LogicalVolume>& world
                 (relativeArea * hybrid_chip->getBumpHeight() / bumps_cell_log->GetMaterial()->GetRadlen());
 
             // Place the bump bonds grid
-            std::shared_ptr<G4VPVParameterisation> const bumps_param = std::make_shared<Parameterization2DG4>(
+            const std::shared_ptr<G4VPVParameterisation> bumps_param = std::make_shared<Parameterization2DG4>(
                 model->getNPixels().x(),
                 model->getPixelSize().x(),
                 model->getPixelSize().y(),
@@ -435,7 +434,7 @@ void DetectorConstructionG4::build(const std::shared_ptr<G4LogicalVolume>& world
                 0);
             geo_manager_->setExternalObject(name, "bumps_param", bumps_param);
 
-            std::shared_ptr<G4PVParameterised> bumps_param_phys =
+            const std::shared_ptr<G4PVParameterised> bumps_param_phys =
                 std::make_shared<ParameterisedG4>("bumps_" + name + "_phys",
                                                   bumps_cell_log.get(),
                                                   bumps_wrapper_log.get(),
@@ -443,7 +442,7 @@ void DetectorConstructionG4::build(const std::shared_ptr<G4LogicalVolume>& world
                                                   model->getNPixels().x() * model->getNPixels().y(),
                                                   bumps_param.get(),
                                                   false);
-            geo_manager_->setExternalObject(name, "bumps_param_phys", std::move(bumps_param_phys));
+            geo_manager_->setExternalObject(name, "bumps_param_phys", bumps_param_phys);
         }
 
         // Store the total material budget:

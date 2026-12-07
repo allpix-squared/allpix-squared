@@ -31,12 +31,12 @@
 #include "core/config/Configuration.hpp"
 #include "core/geometry/Detector.hpp"
 #include "core/geometry/GeometryManager.hpp"
+#include "core/log/log.h"
 #include "core/messenger/Messenger.hpp"
 #include "core/module/Event.hpp"
 #include "core/module/Module.hpp"
 #include "core/module/exceptions.h"
 #include "core/utils/distributions.h"
-#include "core/utils/log.h"
 #include "core/utils/text.h"
 #include "core/utils/unit.h"
 #include "objects/DepositedCharge.hpp"
@@ -48,9 +48,12 @@
 using namespace allpix;
 
 DepositionReaderModule::DepositionReaderModule(Configuration& config, Messenger* messenger, GeometryManager* geo_manager)
-    : SequentialModule(config), geo_manager_(geo_manager), messenger_(messenger) {
+    : UniqueModule(config, messenger, geo_manager) {
     // Enable multithreading of this module if multithreading is enabled
     allow_multithreading();
+
+    // Require sequential event processing
+    require_sequence(true);
 
     config_.setDefault<size_t>("detector_name_chars", 0);
     config_.setDefault<std::string>("unit_length", "mm");
@@ -125,7 +128,7 @@ void DepositionReaderModule::initialize() {
         auto branch_list = config_.getArray<std::string>("branch_names");
 
         // Exactly 10 branch names are required unless time or monte carlo particles are left out:
-        size_t const required_list_size =
+        const size_t required_list_size =
             10 - static_cast<size_t>(time_available_ ? 0 : 1) - static_cast<size_t>(create_mcparticles_ ? 0 : 2);
         if(branch_list.size() != required_list_size) {
             throw InvalidValueError(config_,
@@ -195,27 +198,27 @@ void DepositionReaderModule::initialize() {
     // If requested, prepare output plots
     if(output_plots_) {
         LOG(TRACE) << "Creating output plots";
-        for(auto& detector : geo_manager_->getDetectors()) {
+        for(auto& detector : getGeometryManager()->getDetectors()) {
 
             // Plot axis are in kilo electrons - convert from framework units!
-            int const maximum = static_cast<int>(Units::convert(config_.get<int>("output_plots_scale"), "ke"));
-            int const nbins = 5 * maximum;
+            const int maximum = static_cast<int>(Units::convert(config_.get<int>("output_plots_scale"), "ke"));
+            const int nbins = 5 * maximum;
 
             // Create histograms if needed
-            std::string const plot_name = "deposited_charge_" + detector->getName();
+            const std::string plot_name = "deposited_charge_" + detector->getName();
             charge_per_event_[detector] = CreateHistogram<TH1D>(
                 plot_name.c_str(), "deposited charge per event;deposited charge [ke];events", nbins, 0, maximum);
         }
     }
 
     // Calculate ionization energies and Fano factors:
-    for(auto& detector : geo_manager_->getDetectors()) {
+    for(auto& detector : getGeometryManager()->getDetectors()) {
         auto model = detector->getModel();
         charge_creation_energy_[detector] =
             (config_.has("charge_creation_energy") ? config_.get<double>("charge_creation_energy")
-                                                   : allpix::ionization_energies[model->getSensorMaterial()]);
+                                                   : allpix::ionization_energies.at(model->getSensorMaterial()));
         fano_factor_[detector] = (config_.has("fano_factor") ? config_.get<double>("fano_factor")
-                                                             : allpix::fano_factors[model->getSensorMaterial()]);
+                                                             : allpix::fano_factors.at(model->getSensorMaterial()));
         LOG(DEBUG) << "Detector " << detector->getName() << " uses charge creation energy "
                    << Units::display(charge_creation_energy_[detector], "eV") << " and Fano factor "
                    << fano_factor_[detector];
@@ -227,7 +230,7 @@ void DepositionReaderModule::create_tree_reader(std::shared_ptr<T>& branch_ptr, 
     branch_ptr = std::make_shared<T>(*tree_reader_, name.c_str());
 }
 
-template <typename T> void DepositionReaderModule::check_tree_reader(std::shared_ptr<T> branch_ptr) {
+template <typename T> void DepositionReaderModule::check_tree_reader(const std::shared_ptr<T>& branch_ptr) {
     if(branch_ptr->GetSetupStatus() < 0) {
         throw InvalidValueError(
             config_, "branch_names", "Could not read branch \"" + std::string(branch_ptr->GetBranchName()) + "\"");
@@ -289,16 +292,15 @@ void DepositionReaderModule::run(Event* event) {
             LOG(TRACE) << "Truncated detector name: " << volume;
         }
 
-        auto detectors = geo_manager_->getDetectors();
-        auto pos = std::find_if(detectors.begin(), detectors.end(), [volume](const std::shared_ptr<Detector>& d) {
-            return d->getName() == volume;
-        });
+        auto detectors = getGeometryManager()->getDetectors();
+        auto pos = std::ranges::find_if(
+            detectors, [volume](const std::shared_ptr<Detector>& d) noexcept { return d->getName() == volume; });
         if(pos == detectors.end()) {
             LOG(TRACE) << "Ignored detector \"" << volume << "\", not found in current simulation";
             continue;
         }
         // Assign detector
-        auto detector = (*pos);
+        const auto& detector = *pos;
         LOG(DEBUG) << "Found detector \"" << detector->getName() << "\"";
 
         auto local_position = detector->getLocalPosition(global_position);
@@ -355,7 +357,7 @@ void DepositionReaderModule::run(Event* event) {
     double time_reference = 0;
 
     // Loop over all known detectors and dispatch messages for them
-    for(const auto& detector : geo_manager_->getDetectors()) {
+    for(const auto& detector : getGeometryManager()->getDetectors()) {
 
         if(!mc_particle_time[detector].empty()) {
             time_reference = *std::min_element(mc_particle_time[detector].begin(), mc_particle_time[detector].end());
@@ -397,7 +399,7 @@ void DepositionReaderModule::run(Event* event) {
         }
 
         // Send the mc particle information if available
-        bool const has_mcparticles = !mc_particles.empty();
+        const bool has_mcparticles = !mc_particles.empty();
         auto mc_particle_message = std::make_shared<MCParticleMessage>(std::move(mc_particles), detector);
         if(has_mcparticles) {
             messenger_->dispatchMessage(this, mc_particle_message, event);
@@ -441,7 +443,7 @@ void DepositionReaderModule::run(Event* event) {
 
             // Fill output plots if requested:
             if(output_plots_) {
-                double const charge = static_cast<double>(Units::convert(total_deposits, "ke"));
+                const double charge = static_cast<double>(Units::convert(total_deposits, "ke"));
                 charge_per_event_[detector]->Fill(charge);
             }
         }

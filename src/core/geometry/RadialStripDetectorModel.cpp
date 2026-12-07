@@ -44,12 +44,12 @@ RadialStripDetectorModel::RadialStripDetectorModel(std::string type,
 
     // Set geometry parameters from config file
     // Required parameters
-    setNumberOfStrips(config.getArray<unsigned int>("number_of_strips"));
-    setStripLength(config.getArray<double>("strip_length"));
-    setAngularPitch(config.getArray<double>("angular_pitch"));
-    setInnerPitch(config.getArray<double>("inner_pitch"));
+    set_number_of_strips(config.getArray<unsigned int>("number_of_strips"));
+    set_strip_length(config.getArray<double>("strip_length"));
+    set_angular_pitch(config.getArray<double>("angular_pitch"));
+    set_inner_pitch(config.getArray<double>("inner_pitch"));
     // Optional parameters
-    setStereoAngle(config.get<double>("stereo_angle", 0.0));
+    set_stereo_angle(config.get<double>("stereo_angle", 0.0));
     setCenterRadius(config.get<double>("center_radius", 0.0));
     setInnerRadius(config.get<double>("inner_radius", 0.0));
 
@@ -80,7 +80,7 @@ RadialStripDetectorModel::RadialStripDetectorModel(std::string type,
 
     // Calculations of trapezoidal wrapper dimensions
     // Total strip length
-    auto total_strip_length = std::accumulate(strip_length_.begin(), strip_length_.end(), 0);
+    auto total_strip_length = std::accumulate(strip_length_.begin(), strip_length_.end(), 0.0);
     // Distance from wrapper inner edge to its focal point
     auto radius_extension = inner_pitch_.at(0) / (2 * tan(0.5 * angular_pitch_.at(0)));
     // Maximum angle subtended by the widest strip row
@@ -89,11 +89,11 @@ RadialStripDetectorModel::RadialStripDetectorModel(std::string type,
     auto strip_extension = radius_extension * (1 - cos(max_angle / 2));
 
     // Set the smaller base of the trapezoidal wrapper
-    setSensorBaseInner(2 * radius_extension * sin(max_angle / 2));
+    set_sensor_base_inner(2 * radius_extension * sin(max_angle / 2));
     // Set the larger base of the trapezoidal wrapper
-    setSensorBaseOuter(2 * (radius_extension + total_strip_length) * sin(max_angle / 2));
+    set_sensor_base_outer(2 * (radius_extension + total_strip_length) * sin(max_angle / 2));
     // Set the total length of the trapezoidal wrapper
-    setSensorLength(total_strip_length + strip_extension);
+    set_sensor_length(total_strip_length + strip_extension);
 
     // If inner radius was not provided, fall back to an approximate calculation
     if(getInnerRadius() < 1e-6) {
@@ -110,10 +110,10 @@ RadialStripDetectorModel::RadialStripDetectorModel(std::string type,
 
     // Set number of strips; x-value is the maximum number of strips
     // in all rows, y-value is the number of rows
-    setNPixels({*std::ranges::max_element(number_of_strips_), strip_rows});
+    set_n_pixels({*std::ranges::max_element(number_of_strips_), strip_rows});
     // Pixel size is defined as the rectangular wrapper size divided by the maximum
     // number of strips (x-value) or strip rows (y-value)
-    setPixelSize({getSize().x() / number_of_pixels_.x(), getSize().y() / number_of_pixels_.y()});
+    set_pixel_size({getSize().x() / number_of_pixels_.x(), getSize().y() / number_of_pixels_.y()});
 
     // If radius of the sensor center wasn't provided, fall back to the average radius
     if(getCenterRadius() < 1e-6) {
@@ -231,8 +231,8 @@ std::pair<int, int> RadialStripDetectorModel::getPixelIndex(const ROOT::Math::XY
 std::set<Pixel::Index> RadialStripDetectorModel::getPixels() const {
     std::set<Pixel::Index> pixels;
 
-    for(int x = 0; x < static_cast<int>(number_of_pixels_.x()); x++) {
-        for(int y = 0; y < static_cast<int>(number_of_pixels_.y()); y++) {
+    for(int x = 0; std::cmp_less(x, number_of_pixels_.x()); x++) {
+        for(int y = 0; std::cmp_less(y, number_of_pixels_.y()); y++) {
             if(isWithinMatrix(x, y)) {
                 pixels.insert({x, y});
             }
@@ -249,7 +249,7 @@ std::set<Pixel::Index> RadialStripDetectorModel::getNeighbors(const Pixel::Index
     auto seed_pol = getPositionPolar(getPixelCenter(idx.x(), idx.y()));
 
     // Iterate over eligible strip rows
-    for(int y = static_cast<int>(-distance); y <= static_cast<int>(distance); y++) {
+    for(int y = static_cast<int>(-distance); std::cmp_less_equal(y, distance); y++) {
         // Skip row if outside of pixel matrix
         if(!isWithinMatrix(0, idx.y() + y)) {
             continue;
@@ -272,7 +272,7 @@ std::set<Pixel::Index> RadialStripDetectorModel::getNeighbors(const Pixel::Index
         auto [row_seed_x, row_seed_y] = getPixelIndex({row_seed.x(), row_seed.y(), 0});
 
         // Iterate over potential neighbors of the row seed
-        for(int j = static_cast<int>(-distance); j <= static_cast<int>(distance); j++) {
+        for(int j = static_cast<int>(-distance); std::cmp_less_equal(j, distance); j++) {
             // Add to final neighbors if strip is within the pixel matrix
             if(isWithinMatrix(row_seed_x + j, row_seed_y)) {
                 neighbors.emplace_back(row_seed_x + j, row_seed_y);
@@ -297,6 +297,7 @@ bool RadialStripDetectorModel::areNeighbors(const Pixel::Index& seed,
     // Seed and entrant in the same strip row
     if(dist_y == 0) {
         // Compare x-index distance to the requested distance
+        // NOLINTNEXTLINE(modernize-use-integer-sign-comparison): explicit casts kept for GCC compatibility
         return (static_cast<size_t>(std::abs(seed.x() - entrant.x())) <= distance);
     }
 
@@ -307,6 +308,7 @@ bool RadialStripDetectorModel::areNeighbors(const Pixel::Index& seed,
     auto row_seed_r = seed_pol.r();
 
     // Move row seed position to the center of the requested row
+    // NOLINTNEXTLINE(modernize-use-integer-sign-comparison): explicit casts kept for GCC compatibility
     for(unsigned int shift_y = 0; shift_y < static_cast<unsigned int>(std::abs(dist_y)); shift_y++) {
         row_seed_r += (dist_y < 0) ? (-strip_length_.at(static_cast<unsigned int>(seed.y()) - shift_y) / 2) -
                                          (strip_length_.at(static_cast<unsigned int>(seed.y()) - shift_y - 1) / 2)
@@ -319,8 +321,10 @@ bool RadialStripDetectorModel::areNeighbors(const Pixel::Index& seed,
     auto [row_seed_x, row_seed_y] = getPixelIndex({row_seed.x(), row_seed.y(), 0});
 
     // Compare row seed and entrant positions
+    // NOLINTBEGIN(modernize-use-integer-sign-comparison): explicit casts kept for GCC compatibility
     return (static_cast<size_t>(std::abs(row_seed_x - entrant.x())) <= distance) &&
            (static_cast<size_t>(std::abs(dist_y)) <= distance);
+    // NOLINTEND(modernize-use-integer-sign-comparison)
 }
 
 ROOT::Math::XYZPoint RadialStripDetectorModel::getSensorIntercept(const ROOT::Math::XYZPoint& inside,

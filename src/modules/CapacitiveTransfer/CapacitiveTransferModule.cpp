@@ -34,12 +34,12 @@
 #include "core/geometry/Detector.hpp"
 #include "core/geometry/DetectorField.hpp"
 #include "core/geometry/DetectorModel.hpp"
+#include "core/log/log.h"
 #include "core/messenger/Messenger.hpp"
 #include "core/messenger/delegates.h"
 #include "core/module/Event.hpp"
 #include "core/module/Module.hpp"
 #include "core/module/exceptions.h"
-#include "core/utils/log.h"
 #include "core/utils/text.h"
 #include "core/utils/unit.h"
 #include "objects/Pixel.hpp"
@@ -52,11 +52,11 @@ using namespace allpix;
 CapacitiveTransferModule::CapacitiveTransferModule(Configuration& config,
                                                    Messenger* messenger,
                                                    std::shared_ptr<Detector> detector)
-    : Module(config, detector), messenger_(messenger), detector_(std::move(detector)) {
+    : DetectorModule(config, messenger, std::move(detector)) {
     // Enable multithreading of this module if multithreading is enabled
     allow_multithreading();
 
-    model_ = detector_->getModel();
+    model_ = getDetector()->getModel();
     config_.setDefault("output_plots", 0);
     config_.setDefault("cross_coupling", true);
     config_.setDefault("flip_odd_rows", false);
@@ -79,20 +79,20 @@ CapacitiveTransferModule::CapacitiveTransferModule(Configuration& config,
 
 void CapacitiveTransferModule::initialize() {
 
-    auto model = detector_->getModel();
+    auto model = getDetector()->getModel();
     if(collect_from_implant_) {
         if(model->getImplants().empty()) {
             throw InvalidValueError(config_,
                                     "collect_from_implant",
                                     "Detector model does not have implants defined, but collection requested from implants");
         }
-        if(detector_->getElectricFieldType() == FieldType::LINEAR) {
+        if(getDetector()->getElectricFieldType() == FieldType::LINEAR) {
             throw ModuleError("Charge collection from implant region should not be used with linear electric fields.");
         }
         LOG(INFO) << "Collecting charges from implants";
     } else if(!model->getImplants().empty()) {
         LOG(WARNING)
-            << "Detector " << detector_->getName() << " of type " << model->getType()
+            << "Detector " << getDetector()->getName() << " of type " << model->getType()
             << " has implants defined but collecting charge carriers from full sensor surface, with a max depth distance of "
             << max_depth_distance_;
     } else {
@@ -115,18 +115,18 @@ void CapacitiveTransferModule::initialize() {
             LOG(TRACE) << "Creating output plots";
 
             // Create histograms if needed
-            coupling_map = CreateHistogram<TH2D>("coupling_map",
-                                                 "Coupling;pixel x;pixel y",
-                                                 static_cast<int>(max_col_),
-                                                 -0.5,
-                                                 static_cast<int>(max_col_) - 0.5,
-                                                 static_cast<int>(max_row_),
-                                                 -0.5,
-                                                 static_cast<int>(max_row_) - 0.5);
+            coupling_map_ = CreateHistogram<TH2D>("coupling_map",
+                                                  "Coupling;pixel x;pixel y",
+                                                  static_cast<int>(max_col_),
+                                                  -0.5,
+                                                  static_cast<int>(max_col_) - 0.5,
+                                                  static_cast<int>(max_row_),
+                                                  -0.5,
+                                                  static_cast<int>(max_row_) - 0.5);
 
             for(size_t col = 0; col < max_col_; col++) {
                 for(size_t row = 0; row < max_row_; row++) {
-                    coupling_map->SetBinContent(
+                    coupling_map_->SetBinContent(
                         static_cast<int>(col + 1), static_cast<int>(row + 1), relative_coupling_[max_row_ - row - 1][col]);
                 }
             }
@@ -163,7 +163,8 @@ void CapacitiveTransferModule::initialize() {
         max_col_ = matrix_cols_;
         max_row_ = matrix_rows_;
 
-        size_t row = matrix_rows_ - 1, col = 0;
+        size_t row = matrix_rows_ - 1;
+        size_t col = 0;
         while(getline(input_file, file_line)) {
             std::stringstream mystream(file_line);
             col = 0;
@@ -179,18 +180,18 @@ void CapacitiveTransferModule::initialize() {
             LOG(TRACE) << "Creating output plots";
 
             // Create histograms if needed
-            coupling_map = CreateHistogram<TH2D>("coupling_map",
-                                                 "Coupling;pixel x;pixel y",
-                                                 static_cast<int>(max_col_),
-                                                 -0.5,
-                                                 static_cast<int>(max_col_) - 0.5,
-                                                 static_cast<int>(max_row_),
-                                                 -0.5,
-                                                 static_cast<int>(max_row_) - 0.5);
+            coupling_map_ = CreateHistogram<TH2D>("coupling_map",
+                                                  "Coupling;pixel x;pixel y",
+                                                  static_cast<int>(max_col_),
+                                                  -0.5,
+                                                  static_cast<int>(max_col_) - 0.5,
+                                                  static_cast<int>(max_row_),
+                                                  -0.5,
+                                                  static_cast<int>(max_row_) - 0.5);
 
             for(col = 0; col < max_col_; col++) {
                 for(row = 0; row < max_row_; row++) {
-                    coupling_map->SetBinContent(
+                    coupling_map_->SetBinContent(
                         static_cast<int>(col + 1), static_cast<int>(row + 1), relative_coupling_[col][row]);
                 }
             }
@@ -205,7 +206,7 @@ void CapacitiveTransferModule::initialize() {
             throw InvalidValueError(config_, "coupling_scan_file", "ROOT file is corrupted. Please, check it");
         }
         for(size_t i = 1; i < 10; i++) {
-            capacitances_[i - 1] = static_cast<TGraph*>(root_file->Get(Form("Pixel_%zu", i)));
+            capacitances_[i - 1] = root_file->Get<TGraph>(("Pixel_" + std::to_string(i)).c_str());
             if(capacitances_[i - 1]->IsZombie()) {
                 throw InvalidValueError(
                     config_, "coupling_scan_file", "ROOT TGraphs couldn't be imported. Please, check it");
@@ -261,36 +262,36 @@ void CapacitiveTransferModule::initialize() {
             auto xpixels = static_cast<int>(model_->getNPixels().x());
             auto ypixels = static_cast<int>(model_->getNPixels().y());
 
-            gap_map = CreateHistogram<TH2D>(
+            gap_map_ = CreateHistogram<TH2D>(
                 "gap_map", "Gap;pixel x;pixel y", xpixels, -0.5, xpixels, ypixels, -0.5, ypixels - 0.5);
 
-            capacitance_map = CreateHistogram<TH2D>(
+            capacitance_map_ = CreateHistogram<TH2D>(
                 "capacitance_map", "Capacitance;pixel x;pixel y", xpixels, -0.5, xpixels, ypixels, -0.5, ypixels - 0.5);
 
-            relative_capacitance_map = CreateHistogram<TH2D>("relative_capacitance_map",
-                                                             "Relative Capacitance;pixel x;pixel y",
-                                                             xpixels,
-                                                             -0.5,
-                                                             xpixels,
-                                                             ypixels,
-                                                             -0.5,
-                                                             ypixels - 0.5);
+            relative_capacitance_map_ = CreateHistogram<TH2D>("relative_capacitance_map",
+                                                              "Relative Capacitance;pixel x;pixel y",
+                                                              xpixels,
+                                                              -0.5,
+                                                              xpixels,
+                                                              ypixels,
+                                                              -0.5,
+                                                              ypixels - 0.5);
 
             for(int col = 0; col < xpixels; col++) {
                 for(int row = 0; row < ypixels; row++) {
                     auto local_x = col * model_->getPixelSize().x();
                     auto local_y = row * model_->getPixelSize().y();
 
-                    Eigen::Vector3d pixel_point(local_x, local_y, 0);
+                    const Eigen::Vector3d pixel_point(local_x, local_y, 0);
                     Eigen::Vector3d pixel_projection = plane_.projection(pixel_point);
                     auto pixel_gap = pixel_projection[2];
 
-                    gap_map->Fill(col, row, static_cast<double>(Units::convert(pixel_gap, "um")));
-                    capacitance_map->Fill(
+                    gap_map_->Fill(col, row, static_cast<double>(Units::convert(pixel_gap, "um")));
+                    capacitance_map_->Fill(
                         col,
                         row,
                         capacitances_[4]->Eval(static_cast<double>(Units::convert(pixel_gap, "um")), nullptr, "S"));
-                    relative_capacitance_map->Fill(
+                    relative_capacitance_map_->Fill(
                         col,
                         row,
                         capacitances_[4]->Eval(static_cast<double>(Units::convert(pixel_gap, "um")), nullptr, "S") /
@@ -366,7 +367,7 @@ void CapacitiveTransferModule::run(Event* event) {
                 auto ycoord = ypixel + static_cast<int>(row_to_use - static_cast<size_t>(std::floor(matrix_rows_ / 2)));
 
                 // Ignore if out of pixel grid
-                if(!detector_->getModel()->isWithinMatrix(xcoord, ycoord)) {
+                if(!getDetector()->getModel()->isWithinMatrix(xcoord, ycoord)) {
                     LOG(DEBUG) << "Skipping set of propagated charges at " << propagated_charge.getLocalPosition()
                                << " because their nearest pixel (" << xpixel << "," << ypixel
                                << ") is outside the pixel matrix";
@@ -377,8 +378,8 @@ void CapacitiveTransferModule::run(Event* event) {
 
                 double ccpd_factor = 0;
                 if(config_.has("coupling_scan_file")) {
-                    double const local_x = pixel_index.x() * model_->getPixelSize().x();
-                    double const local_y = pixel_index.y() * model_->getPixelSize().y();
+                    const double local_x = pixel_index.x() * model_->getPixelSize().x();
+                    const double local_y = pixel_index.y() * model_->getPixelSize().y();
                     auto pixel_point = Eigen::Vector3d(local_x, local_y, 0);
                     auto pixel_projection = plane_.projection(pixel_point);
                     auto pixel_gap = pixel_projection[2];
@@ -420,11 +421,12 @@ void CapacitiveTransferModule::run(Event* event) {
     // Create pixel charges
     LOG(TRACE) << "Combining charges at same pixel";
     std::vector<PixelCharge> pixel_charges;
+    pixel_charges.reserve(pixel_map.size());
     for(auto& pixel_index_charge : pixel_map) {
-        double const charge = pixel_index_charge.second.first;
+        const double charge = pixel_index_charge.second.first;
 
         // Get pixel object from detector
-        auto pixel = detector_->getPixel(pixel_index_charge.first.x(), pixel_index_charge.first.y());
+        auto pixel = getDetector()->getPixel(pixel_index_charge.first.x(), pixel_index_charge.first.y());
         pixel_charges.emplace_back(pixel, charge, pixel_index_charge.second.second);
         LOG(DEBUG) << "Set of " << charge << " charges combined at " << pixel.getIndex();
     }
@@ -434,7 +436,7 @@ void CapacitiveTransferModule::run(Event* event) {
     total_transferred_charges_ += transferred_charges_count;
 
     // Dispatch message of pixel charges
-    auto pixel_message = std::make_shared<PixelChargeMessage>(pixel_charges, detector_);
+    auto pixel_message = std::make_shared<PixelChargeMessage>(std::move(pixel_charges), getDetector());
     messenger_->dispatchMessage(this, pixel_message, event);
 }
 
@@ -444,7 +446,7 @@ void CapacitiveTransferModule::finalize() {
 
     if(config_.get<bool>("output_plots") && config_.has("coupling_scan_file")) {
         for(size_t i = 1; i < 10; i++) {
-            capacitances_[i - 1]->Write(Form("Pixel_%zu", i)); // NOLINT
+            capacitances_[i - 1]->Write(("Pixel_" + std::to_string(i)).c_str());
         }
     }
 }

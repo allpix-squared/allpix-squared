@@ -21,7 +21,8 @@
 #include <mutex>
 #include <thread>
 
-#include "core/utils/log.h"
+#include "core/log/LogContext.hpp"
+#include "core/log/log.h"
 
 using namespace allpix;
 
@@ -81,7 +82,7 @@ void ThreadPool::checkException() {
     // If exception has been thrown, destroy pool and propagate it
     if(exception_ptr_) {
         destroy();
-        Log::setSection("");
+        log_context::reset();
         std::rethrow_exception(exception_ptr_);
     }
 }
@@ -133,7 +134,7 @@ void ThreadPool::worker(size_t min_thread_buffer,
                 // Fetch the future to propagate exceptions
                 task->get_future().get();
                 // Update the run count and propagate update
-                std::unique_lock<std::mutex> const lock{run_mutex_};
+                const std::unique_lock<std::mutex> lock{run_mutex_};
                 if(--run_cnt_ == 0) {
                     run_condition_.notify_all();
                 }
@@ -146,7 +147,7 @@ void ThreadPool::worker(size_t min_thread_buffer,
         }
     } catch(...) {
         // Check if the first exception thrown
-        std::unique_lock<std::mutex> const lock{run_mutex_};
+        const std::unique_lock<std::mutex> lock{run_mutex_};
         if(!has_exception_.test_and_set()) {
             // Save the first exception
             exception_ptr_ = std::current_exception();

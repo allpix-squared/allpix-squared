@@ -40,10 +40,10 @@ PixelDetectorModel::PixelDetectorModel(std::string type,
     using namespace ROOT::Math;
 
     // Number of pixels
-    setNPixels(config.get<DisplacementVector2D<Cartesian2D<unsigned int>>>("number_of_pixels"));
+    set_n_pixels(config.get<DisplacementVector2D<Cartesian2D<unsigned int>>>("number_of_pixels"));
     // Size of the pixels
     auto pixel_size = config.get<XYVector>("pixel_size");
-    setPixelSize(std::move(pixel_size));
+    set_pixel_size(pixel_size);
 }
 
 void PixelDetectorModel::validate() {
@@ -100,15 +100,15 @@ bool PixelDetectorModel::isOnSensorBoundary(const ROOT::Math::XYZPoint& local_po
  * The definition of the pixel grid size is determined by the detector model
  */
 bool PixelDetectorModel::isWithinMatrix(const Pixel::Index& pixel_index) const {
-    return !(pixel_index.x() < 0 || pixel_index.x() >= static_cast<int>(number_of_pixels_.x()) || pixel_index.y() < 0 ||
-             pixel_index.y() >= static_cast<int>(number_of_pixels_.y()));
+    return pixel_index.x() >= 0 && pixel_index.x() < static_cast<int>(number_of_pixels_.x()) && pixel_index.y() >= 0 &&
+           pixel_index.y() < static_cast<int>(number_of_pixels_.y());
 }
 
 /**
  * The definition of the pixel grid size is determined by the detector model
  */
 bool PixelDetectorModel::isWithinMatrix(const int x, const int y) const {
-    return !(x < 0 || x >= static_cast<int>(number_of_pixels_.x()) || y < 0 || y >= static_cast<int>(number_of_pixels_.y()));
+    return x >= 0 && std::cmp_less(x, number_of_pixels_.x()) && y >= 0 && std::cmp_less(y, number_of_pixels_.y());
 }
 
 /**
@@ -140,8 +140,8 @@ std::pair<int, int> PixelDetectorModel::getPixelIndex(const ROOT::Math::XYZPoint
 
 std::set<Pixel::Index> PixelDetectorModel::getPixels() const {
     std::set<Pixel::Index> pixels;
-    for(int x = 0; x < static_cast<int>(number_of_pixels_.x()); x++) {
-        for(int y = 0; y < static_cast<int>(number_of_pixels_.y()); y++) {
+    for(int x = 0; std::cmp_less(x, number_of_pixels_.x()); x++) {
+        for(int y = 0; std::cmp_less(y, number_of_pixels_.y()); y++) {
             pixels.insert({x, y});
         }
     }
@@ -167,8 +167,10 @@ std::set<Pixel::Index> PixelDetectorModel::getNeighbors(const Pixel::Index& idx,
 }
 
 bool PixelDetectorModel::areNeighbors(const Pixel::Index& seed, const Pixel::Index& entrant, const size_t distance) const {
+    // NOLINTBEGIN(modernize-use-integer-sign-comparison): explicit casts kept for GCC compatibility
     return (static_cast<size_t>(std::abs(seed.x() - entrant.x())) <= distance &&
             static_cast<size_t>(std::abs(seed.y() - entrant.y())) <= distance);
+    // NOLINTEND(modernize-use-integer-sign-comparison)
 }
 
 ROOT::Math::XYZPoint PixelDetectorModel::getSensorIntercept(const ROOT::Math::XYZPoint& inside,

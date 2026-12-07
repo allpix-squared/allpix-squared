@@ -13,20 +13,19 @@
 #define ALLPIX_MOBILITY_MODELS_H
 
 #include <TFormula.h>
-
-#include "exceptions.h"
-
+#include <cmath>
 #include "core/config/Configuration.hpp"
 #include "core/geometry/DetectorModel.hpp"
-#include "core/utils/log.h"
+#include "core/log/log.h"
 #include "core/utils/unit.h"
+#include "exceptions.h"
 #include "objects/SensorCharge.hpp"
 #include "tools/tabulated_pow.h"
 
 namespace allpix {
 
     /**
-     * @ingroup Models
+     * @ingroup PhysicsModels
      * @brief Charge carrier mobility models
      */
     class MobilityModel {
@@ -52,7 +51,7 @@ namespace allpix {
     };
 
     /**
-     * @ingroup Models
+     * @ingroup PhysicsModels
      * @brief Jacoboni/Canali mobility model for charge carriers in silicon
      *
      * Parameterization variables from https://doi.org/10.1016/0038-1101(77)90054-5 (section 5.2). All parameters are taken
@@ -65,21 +64,21 @@ namespace allpix {
               electron_Beta_(2.57e-2 * std::pow(temperature, 0.66)),
               hole_Vm_(Units::get(1.62e8 * std::pow(temperature, -0.52), "cm/s")),
               hole_Beta_(0.46 * std::pow(temperature, 0.17)),
-              electron_Ec_(Units::get(1.01 * std::pow(temperature, 1.55), "V/cm")),
-              hole_Ec_(Units::get(1.24 * std::pow(temperature, 1.68), "V/cm")) {
+              electron_ec_(Units::get(1.01 * std::pow(temperature, 1.55), "V/cm")),
+              hole_ec_(Units::get(1.24 * std::pow(temperature, 1.68), "V/cm")) {
             if(material != SensorMaterial::SILICON) {
                 LOG(WARNING) << "Sensor material " << allpix::to_string(material) << " not valid for this model.";
             }
         }
 
-        double operator()(const CarrierType& type, double efield_mag, double) const override {
+        double operator()(const CarrierType& type, double efield_mag, double /*doping*/) const override {
             // Compute carrier mobility from constants and electric field magnitude
             if(type == CarrierType::ELECTRON) {
-                return electron_Vm_ / electron_Ec_ /
-                       std::pow(1. + std::pow(efield_mag / electron_Ec_, electron_Beta_), 1.0 / electron_Beta_);
-            } else {
-                return hole_Vm_ / hole_Ec_ / std::pow(1. + std::pow(efield_mag / hole_Ec_, hole_Beta_), 1.0 / hole_Beta_);
+                return electron_Vm_ / electron_ec_ /
+                       std::pow(1. + std::pow(efield_mag / electron_ec_, electron_Beta_), 1.0 / electron_Beta_);
             }
+
+            return hole_Vm_ / hole_ec_ / std::pow(1. + std::pow(efield_mag / hole_ec_, hole_Beta_), 1.0 / hole_Beta_);
         };
 
     protected:
@@ -88,12 +87,12 @@ namespace allpix {
         double hole_Vm_;
         double hole_Beta_;
 
-        double electron_Ec_;
-        double hole_Ec_;
+        double electron_ec_;
+        double hole_ec_;
     };
 
     /**
-     * @ingroup Models
+     * @ingroup PhysicsModels
      * @brief Canali mobility model
      *
      * This model differs from the Jacoboni version only by the value of the electron v_m. The difference is most likely a
@@ -107,21 +106,22 @@ namespace allpix {
     };
 
     /**
-     * @ingroup Models
+     * @ingroup PhysicsModels
      * @brief Fast implementation of the Canali mobility model
      *
      * This model uses a pre-calculated lookup table for the required power calculations in the range relevant for
      * the simulation. This provides a significant speedup while having a good accuracy.
      */
+    // NOLINTNEXTLINE(misc-multiple-inheritance)
     class CanaliFast : virtual public Canali {
     public:
         explicit CanaliFast(SensorMaterial material, double temperature)
             : JacoboniCanali(material, temperature), Canali(material, temperature),
-              pow_e_beta(0., Units::get(1000., "kV/cm") / electron_Ec_, electron_Beta_),
-              pow_e_inv_beta(
-                  1., 1. + std::pow(Units::get(1000., "kV/cm") / electron_Ec_, electron_Beta_), 1.0 / electron_Beta_),
-              pow_h_beta(0., Units::get(1000., "kV/cm") / hole_Ec_, hole_Beta_),
-              pow_h_inv_beta(1., 1 + std::pow(Units::get(1000., "kV/cm") / hole_Ec_, hole_Beta_), 1.0 / hole_Beta_) {
+              pow_e_beta_(0., Units::get(1000., "kV/cm") / electron_ec_, electron_Beta_),
+              pow_e_inv_beta_(
+                  1., 1. + std::pow(Units::get(1000., "kV/cm") / electron_ec_, electron_Beta_), 1.0 / electron_Beta_),
+              pow_h_beta_(0., Units::get(1000., "kV/cm") / hole_ec_, hole_Beta_),
+              pow_h_inv_beta_(1., 1 + std::pow(Units::get(1000., "kV/cm") / hole_ec_, hole_Beta_), 1.0 / hole_Beta_) {
 
             LOG(INFO) << "This mobility model uses a tabulated pow implementation and might be less accurate";
 
@@ -135,25 +135,25 @@ namespace allpix {
             // The pow-inverse-beta upper boundary is set to the pow function argument: 1 plus pow from max / critical field
         }
 
-        double operator()(const CarrierType& type, double efield_mag, double) const override {
+        double operator()(const CarrierType& type, double efield_mag, double /*doping*/) const override {
             // Compute carrier mobility from constants and electric field magnitude
             if(type == CarrierType::ELECTRON) {
-                return electron_Vm_ / electron_Ec_ / pow_e_inv_beta(1. + pow_e_beta(efield_mag / electron_Ec_));
-            } else {
-                return hole_Vm_ / hole_Ec_ / pow_h_inv_beta(1. + pow_h_beta(efield_mag / hole_Ec_));
+                return electron_Vm_ / electron_ec_ / pow_e_inv_beta_(1. + pow_e_beta_(efield_mag / electron_ec_));
             }
+
+            return hole_Vm_ / hole_ec_ / pow_h_inv_beta_(1. + pow_h_beta_(efield_mag / hole_ec_));
         };
 
     private:
-        TabulatedPow<1000> pow_e_beta;
-        TabulatedPow<1000> pow_e_inv_beta;
+        TabulatedPow<1000> pow_e_beta_;
+        TabulatedPow<1000> pow_e_inv_beta_;
 
-        TabulatedPow<1000> pow_h_beta;
-        TabulatedPow<1000> pow_h_inv_beta;
+        TabulatedPow<1000> pow_h_beta_;
+        TabulatedPow<1000> pow_h_inv_beta_;
     };
 
     /**
-     * @ingroup Models
+     * @ingroup PhysicsModels
      * @brief Hamburg (Klanner-Scharf) parametrization for <100> silicon
      *
      * http://dx.doi.org/10.1016/j.nima.2015.07.057
@@ -174,19 +174,19 @@ namespace allpix {
             }
         }
 
-        double operator()(const CarrierType& type, double efield_mag, double) const override {
+        double operator()(const CarrierType& type, double efield_mag, double /*doping*/) const override {
             if(type == CarrierType::ELECTRON) {
                 // Equation (3) of the reference, setting E0 = 0 as suggested
                 return 1. / (1. / electron_mu0_ + 1. / electron_vsat_ * efield_mag);
-            } else {
-                // Equation (5) of the reference
-                if(efield_mag < hole_E0_) {
-                    return hole_mu0_;
-                } else {
-                    return 1. / (1. / hole_mu0_ + hole_param_b_ * (efield_mag - hole_E0_) +
-                                 hole_param_c_ * (efield_mag - hole_E0_) * (efield_mag - hole_E0_));
-                }
             }
+
+            // Equation (5) of the reference
+            if(efield_mag < hole_E0_) {
+                return hole_mu0_;
+            }
+
+            return 1. / (1. / hole_mu0_ + hole_param_b_ * (efield_mag - hole_E0_) +
+                         hole_param_c_ * (efield_mag - hole_E0_) * (efield_mag - hole_E0_));
         };
 
     protected:
@@ -199,7 +199,7 @@ namespace allpix {
     };
 
     /**
-     * @ingroup Models
+     * @ingroup PhysicsModels
      * @brief Hamburg (Klanner-Scharf) high-field parametrization for <100> silicon
      *
      * http://dx.doi.org/10.1016/j.nima.2015.07.057
@@ -220,7 +220,7 @@ namespace allpix {
     };
 
     /**
-     * @ingroup Models
+     * @ingroup PhysicsModels
      * @brief Masetti mobility model for charge carriers in silicon
      *
      * Parameterization variables from https://doi.org/10.1109/T-ED.1983.21207, formulae (1) for electrons and (4) for holes.
@@ -255,17 +255,17 @@ namespace allpix {
             }
         }
 
-        double operator()(const CarrierType& type, double, double doping) const override {
+        double operator()(const CarrierType& type, double /*efield_mag*/, double doping) const override {
             if(type == CarrierType::ELECTRON) {
                 return electron_mu0_ +
                        ((electron_mumax_ - electron_mu0_) /
                         (1. + std::pow(std::fabs(doping) / electron_cr_, electron_alpha_))) -
                        electron_mu1_ / (1. + (std::pow(electron_cs_ / std::fabs(doping), electron_beta_)));
-            } else {
-                return (hole_mu0_ * std::exp(-hole_pc_ / std::fabs(doping))) +
-                       hole_mumax_ / (1. + (std::pow(std::fabs(doping) / hole_cr_, hole_alpha_))) -
-                       hole_mu1_ / (1. + (std::pow(hole_cs_ / std::fabs(doping), hole_beta_)));
             }
+
+            return (hole_mu0_ * std::exp(-hole_pc_ / std::fabs(doping))) +
+                   hole_mumax_ / (1. + (std::pow(std::fabs(doping) / hole_cr_, hole_alpha_))) -
+                   hole_mu1_ / (1. + (std::pow(hole_cs_ / std::fabs(doping), hole_beta_)));
         };
 
     private:
@@ -287,11 +287,12 @@ namespace allpix {
     };
 
     /**
-     * @ingroup Models
+     * @ingroup PhysicsModels
      * @brief Combination of the Masetti and Canali mobility models for charge carriers in silicon ("extended Canali model")
      *
      * Based on the combination of the models as implemented in Synopsys Sentaurus TCAD
      */
+    // NOLINTNEXTLINE(misc-multiple-inheritance)
     class MasettiCanali : public Canali, public Masetti {
     public:
         MasettiCanali(SensorMaterial material, double temperature, bool doping, Dopant dopant_n)
@@ -299,19 +300,19 @@ namespace allpix {
               Masetti(material, temperature, doping, dopant_n) {}
 
         double operator()(const CarrierType& type, double efield_mag, double doping) const override {
-            double masetti = Masetti::operator()(type, efield_mag, doping);
+            const double masetti = Masetti::operator()(type, efield_mag, doping);
 
             if(type == CarrierType::ELECTRON) {
                 return masetti /
                        std::pow(1. + std::pow(masetti * efield_mag / electron_Vm_, electron_Beta_), 1. / electron_Beta_);
-            } else {
-                return masetti / std::pow(1. + std::pow(masetti * efield_mag / hole_Vm_, hole_Beta_), 1. / hole_Beta_);
             }
+
+            return masetti / std::pow(1. + std::pow(masetti * efield_mag / hole_Vm_, hole_Beta_), 1. / hole_Beta_);
         };
     };
 
     /**
-     * @ingroup Models
+     * @ingroup PhysicsModels
      * @brief Arora mobility model for charge carriers in silicon
      *
      * Parameterization variables from https://doi.org/10.1109/T-ED.1982.20698 (values from Table 1, formulae 8 for electrons
@@ -335,12 +336,12 @@ namespace allpix {
             }
         }
 
-        double operator()(const CarrierType& type, double, double doping) const override {
+        double operator()(const CarrierType& type, double /*efield_mag*/, double doping) const override {
             if(type == CarrierType::ELECTRON) {
                 return electron_mumin_ + (electron_mu0_ / (1 + std::pow(std::fabs(doping) / electron_nref_, alpha_)));
-            } else {
-                return hole_mumin_ + (hole_mu0_ / (1 + std::pow(std::fabs(doping) / hole_nref_, alpha_)));
             }
+
+            return hole_mumin_ + (hole_mu0_ / (1 + std::pow(std::fabs(doping) / hole_nref_, alpha_)));
         };
 
     private:
@@ -354,7 +355,7 @@ namespace allpix {
     };
 
     /**
-     * @ingroup Models
+     * @ingroup PhysicsModels
      * @brief Ruch-Kino mobility model for charge carriers in GaAs:Cr
      *
      * Model from https://doi.org/10.1103/PhysRev.174.921
@@ -363,35 +364,35 @@ namespace allpix {
     class RuchKino : virtual public MobilityModel {
     public:
         explicit RuchKino(SensorMaterial material)
-            : E0_gaas_(Units::get(3100.0, "V/cm")), mu_e_gaas_(Units::get(7600.0, "cm*cm/V/s")),
-              Ec_gaas_(Units::get(1360.0, "V/cm")), mu_h_gaas_(Units::get(320.0, "cm*cm/V/s")) {
+            : e0_gaas_(Units::get(3100.0, "V/cm")), mu_e_gaas_(Units::get(7600.0, "cm*cm/V/s")),
+              ec_gaas_(Units::get(1360.0, "V/cm")), mu_h_gaas_(Units::get(320.0, "cm*cm/V/s")) {
             if(material != SensorMaterial::GALLIUM_ARSENIDE) {
                 LOG(WARNING) << "Sensor material " << allpix::to_string(material) << " not valid for this model.";
             }
         }
 
-        double operator()(const CarrierType& type, double efield_mag, double) const override {
+        double operator()(const CarrierType& type, double efield_mag, double /*doping*/) const override {
             // Compute carrier mobility from constants and electric field magnitude
             if(type == CarrierType::ELECTRON) {
-                if(efield_mag < E0_gaas_) {
+                if(efield_mag < e0_gaas_) {
                     return mu_e_gaas_;
-                } else {
-                    return mu_e_gaas_ / sqrt(1 + (std::pow((efield_mag - E0_gaas_), 2) / std::pow(Ec_gaas_, 2)));
                 }
-            } else {
-                return mu_h_gaas_;
+
+                return mu_e_gaas_ / sqrt(1 + (std::pow((efield_mag - e0_gaas_), 2) / std::pow(ec_gaas_, 2)));
             }
+
+            return mu_h_gaas_;
         };
 
     private:
-        double E0_gaas_;
+        double e0_gaas_;
         double mu_e_gaas_;
-        double Ec_gaas_;
+        double ec_gaas_;
         double mu_h_gaas_;
     };
 
     /*
-     * @ingroup Models
+     * @ingroup PhysicsModels
      * @brief Quay mobility model for charge carriers in different semiconductor materials
      *
      * Quay (https://doi.org/10.1016/0038-1101(87)90063-3) uses a parametrization of the saturation velocity VSat taken from
@@ -416,56 +417,56 @@ namespace allpix {
     public:
         Quay(SensorMaterial material, double temperature) {
             if(material == SensorMaterial::SILICON) {
-                electron_Vsat_ = vsat(Units::get(1.02e7, "cm/s"), 0.74, temperature);
-                hole_Vsat_ = vsat(Units::get(0.72e7, "cm/s"), 0.37, temperature);
+                electron_vsat_ = vsat(Units::get(1.02e7, "cm/s"), 0.74, temperature);
+                hole_vsat_ = vsat(Units::get(0.72e7, "cm/s"), 0.37, temperature);
 
                 // parameters for mobility at zero field defined in Jacoboni et al
                 // https://doi.org/10.1016/0038-1101(77)90054-5
-                electron_Ec_ = electron_Vsat_ / (Units::get(1.43e9, "cm*cm*K/V/s") / std::pow(temperature, 2.42));
-                hole_Ec_ = hole_Vsat_ / (Units::get(1.35e8, "cm*cm*K/V/s") / std::pow(temperature, 2.20));
+                electron_ec_ = electron_vsat_ / (Units::get(1.43e9, "cm*cm*K/V/s") / std::pow(temperature, 2.42));
+                hole_ec_ = hole_vsat_ / (Units::get(1.35e8, "cm*cm*K/V/s") / std::pow(temperature, 2.20));
             } else if(material == SensorMaterial::GERMANIUM) {
-                electron_Vsat_ = vsat(Units::get(0.7e7, "cm/s"), 0.45, temperature);
-                hole_Vsat_ = vsat(Units::get(0.63e7, "cm/s"), 0.39, temperature);
+                electron_vsat_ = vsat(Units::get(0.7e7, "cm/s"), 0.45, temperature);
+                hole_vsat_ = vsat(Units::get(0.63e7, "cm/s"), 0.39, temperature);
 
                 // Parameters for mobility at zero field defined in Omar et al for electrons
                 // https://doi.org/10.1016/0038-1101(87)90063-3 and in Landolt-Bornstein - Group III Condensed Matter
                 // https://doi.org/10.1007/b80447 for holes
-                electron_Ec_ = electron_Vsat_ / (Units::get(5.66e7, "cm*cm*K/V/s") / std::pow(temperature, 1.68));
-                hole_Ec_ = hole_Vsat_ / (Units::get(1.05e9, "cm*cm*K/V/s") / std::pow(temperature, 2.33));
+                electron_ec_ = electron_vsat_ / (Units::get(5.66e7, "cm*cm*K/V/s") / std::pow(temperature, 1.68));
+                hole_ec_ = hole_vsat_ / (Units::get(1.05e9, "cm*cm*K/V/s") / std::pow(temperature, 2.33));
 
             } else if(material == SensorMaterial::GALLIUM_ARSENIDE) {
-                electron_Vsat_ = vsat(Units::get(0.72e7, "cm/s"), 0.44, temperature);
-                hole_Vsat_ = vsat(Units::get(0.9e7, "cm/s"), 0.59, temperature);
+                electron_vsat_ = vsat(Units::get(0.72e7, "cm/s"), 0.44, temperature);
+                hole_vsat_ = vsat(Units::get(0.9e7, "cm/s"), 0.59, temperature);
 
-                electron_Ec_ = electron_Vsat_ / (Units::get(2.5e6, "cm*cm*K/V/s") / std::pow(temperature, 1.));
-                hole_Ec_ = hole_Vsat_ / (Units::get(6.3e7, "cm*cm*K/V/s") / std::pow(temperature, 2.1));
-            } else {
-                throw ModelUnsuitable("Sensor material " + allpix::to_string(material) + " not valid for this model.");
+                electron_ec_ = electron_vsat_ / (Units::get(2.5e6, "cm*cm*K/V/s") / std::pow(temperature, 1.));
+                hole_ec_ = hole_vsat_ / (Units::get(6.3e7, "cm*cm*K/V/s") / std::pow(temperature, 2.1));
             }
+
+            throw ModelUnsuitable("Sensor material " + allpix::to_string(material) + " not valid for this model.");
         };
 
-        double operator()(const CarrierType& type, double efield_mag, double) const override {
+        double operator()(const CarrierType& type, double efield_mag, double /*doping*/) const override {
             if(type == CarrierType::ELECTRON) {
-                return electron_Vsat_ / electron_Ec_ /
-                       std::sqrt(1. + (efield_mag * efield_mag / electron_Ec_ / electron_Ec_));
-            } else {
-                return hole_Vsat_ / hole_Ec_ / std::sqrt(1. + (efield_mag * efield_mag / hole_Ec_ / hole_Ec_));
+                return electron_vsat_ / electron_ec_ /
+                       std::sqrt(1. + (efield_mag * efield_mag / electron_ec_ / electron_ec_));
             }
+
+            return hole_vsat_ / hole_ec_ / std::sqrt(1. + (efield_mag * efield_mag / hole_ec_ / hole_ec_));
         };
 
     private:
-        double vsat(double vsat300, double a, double temperature) const {
+        static double vsat(double vsat300, double a, double temperature) {
             return vsat300 / ((1 - a) + a * (temperature / 300));
         };
 
-        double electron_Vsat_;
-        double hole_Vsat_;
-        double electron_Ec_;
-        double hole_Ec_;
+        double electron_vsat_;
+        double hole_vsat_;
+        double electron_ec_;
+        double hole_ec_;
     };
 
     /**
-     * @ingroup Models
+     * @ingroup PhysicsModels
      * @brief Levinshtein mobility models for charge carriers in gallium nitride
      *
      * Model and parameters are based on https://doi.org/10.1016/S0038-1101(02)00256-3
@@ -488,15 +489,15 @@ namespace allpix {
 
         double operator()(const CarrierType& type, double temperature, double doping) const override {
             if(type == CarrierType::ELECTRON) {
-                double B =
+                const double electron_B =
                     (electron_mumin_ + electron_mumax_ * std::pow(electron_nref_ / std::fabs(doping), electron_gamma_)) /
                     (electron_mumax_ - electron_mumin_);
-                return electron_mumax_ / (1 / (B * electron_t_beta_) + electron_t_alpha_);
-            } else {
-                double B = (hole_mumin_ + hole_mumax_ * std::pow(hole_nref_ / std::fabs(doping), hole_gamma_)) /
-                           (hole_mumax_ - hole_mumin_);
-                return hole_mumax_ / (1 / B + std::pow(temperature / 300, hole_t_alpha_));
+                return electron_mumax_ / (1 / (electron_B * electron_t_beta_) + electron_t_alpha_);
             }
+
+            const double hole_B = (hole_mumin_ + hole_mumax_ * std::pow(hole_nref_ / std::fabs(doping), hole_gamma_)) /
+                                  (hole_mumax_ - hole_mumin_);
+            return hole_mumax_ / (1 / hole_B + std::pow(temperature / 300, hole_t_alpha_));
         };
 
     private:
@@ -514,7 +515,7 @@ namespace allpix {
     };
 
     /**
-     * @ingroup Models
+     * @ingroup PhysicsModels
      * @brief Constant mobility of electrons and holes
      */
     class ConstantMobility : public MobilityModel {
@@ -522,7 +523,7 @@ namespace allpix {
         ConstantMobility(double electron_mobility, double hole_mobility)
             : electron_mobility_(electron_mobility), hole_mobility_(hole_mobility) {}
 
-        double operator()(const CarrierType& type, double, double) const override {
+        double operator()(const CarrierType& type, double /*efield_mag*/, double /*doping*/) const override {
             return (type == CarrierType::ELECTRON ? electron_mobility_ : hole_mobility_);
         };
 
@@ -532,7 +533,7 @@ namespace allpix {
     };
 
     /**
-     * @ingroup Models
+     * @ingroup PhysicsModels
      * @brief Custom mobility model for charge carriers
      */
     class Custom : public MobilityModel {
@@ -545,17 +546,18 @@ namespace allpix {
         double operator()(const CarrierType& type, double efield_mag, double doping) const override {
             if(type == CarrierType::ELECTRON) {
                 return electron_mobility_->Eval(efield_mag, doping);
-            } else {
-                return hole_mobility_->Eval(efield_mag, doping);
             }
+
+            return hole_mobility_->Eval(efield_mag, doping);
         };
 
     private:
         std::unique_ptr<TFormula> electron_mobility_;
         std::unique_ptr<TFormula> hole_mobility_;
 
-        std::unique_ptr<TFormula> configure_mobility(const Configuration& config, const CarrierType type, bool doping) {
-            std::string name = (type == CarrierType::ELECTRON ? "electrons" : "holes");
+        static std::unique_ptr<TFormula>
+        configure_mobility(const Configuration& config, const CarrierType type, bool doping) {
+            const std::string name = (type == CarrierType::ELECTRON ? "electrons" : "holes");
             auto function = config.get<std::string>("mobility_function_" + name);
             auto parameters = config.getArray<double>("mobility_parameters_" + name, {});
 
@@ -585,6 +587,74 @@ namespace allpix {
 
             return mobility;
         };
+    };
+
+    /**
+     * @ingroup PhysicsModels
+     * @brief Mobility model for intrinsic diamond sensors
+     *
+     * Implements a piecewise (PW) mobility model for electrons and a Caughey-Thomas (CT) mobility
+     * model for holes. Parameters correspond to the full electric-field range fit
+     * (0.009 -- 12 V/µm) around room temperature. https://doi.org/10.1016/j.diamond.2026.113558
+     */
+    class DiamondMobility : public MobilityModel {
+    public:
+        explicit DiamondMobility(SensorMaterial material, double /* temperature */) {
+            if(material != SensorMaterial::DIAMOND) {
+                LOG(WARNING) << "Sensor material " << allpix::to_string(material) << " not valid for this model.";
+            }
+
+            // Low-field mobility μ0,1
+            electron_mu0_linear_ = Units::get(1879.59, "cm*cm/V/s");
+            // Threshold field E_t
+            electron_et_ = Units::get(0.08, "V/um"); // critical electric field 1
+            // High-field CT branch parameters (electrons)
+            electron_vs_ = Units::get(26.59e6, "cm/s"); // saturation velocity
+            electron_ec_ = Units::get(0.56, "V/um");    // Critical electric field 2
+            electron_beta_ = 0.41;                      // shaper of the curve
+
+            hole_vs_ = Units::get(15.09e6, "cm/s"); // saturation velocity
+            hole_ec_ = Units::get(0.55, "V/um");    // critical electric field
+            hole_beta_ = 0.88;                      // curve shaper
+        }
+
+        double operator()(const CarrierType& type, double efield_mag, double doping) const override {
+            (void)doping; // Doping not used for intrinsic diamond
+
+            const double E = std::fabs(efield_mag);
+
+            if(type == CarrierType::ELECTRON) {
+                // Electrons: PW model
+                if(E < electron_et_) {
+                    // Linear branch: μ(E) = μ0,1
+                    return electron_mu0_linear_;
+                }
+                // High-field CT branch
+                return caughey_thomas_mobility(E, electron_vs_, electron_ec_, electron_beta_);
+            }
+            // Holes: only CT model
+            return caughey_thomas_mobility(E, hole_vs_, hole_ec_, hole_beta_);
+        }
+
+    private:
+        // Electron parameters (PW model)
+        double electron_mu0_linear_{}; // α = μ0,1
+        double electron_et_{};         // Threshold field E_t
+        double electron_vs_{};         // Saturation velocity v_s
+        double electron_ec_{};         // Critical field E_c
+        double electron_beta_{};       // Shape parameter β
+
+        // Hole parameters (CT model)
+        double hole_vs_{};
+        double hole_ec_{};
+        double hole_beta_{};
+
+        // Generic Caughey-Thomas mobility:
+        //   μ(E) = (V_s / E_c) / [1 + (E/E_c)^β]^(1/β)
+        static double caughey_thomas_mobility(double E, double Vs, double Ec, double beta) {
+            const double ratio = E / Ec;
+            return Vs / Ec / std::pow(1.0 + std::pow(ratio, beta), 1.0 / beta);
+        }
     };
 
     /**
@@ -640,6 +710,8 @@ namespace allpix {
                                                                 config.get<double>("mobility_hole"));
                 } else if(model == "custom") {
                     model_ = std::make_unique<Custom>(config, doping);
+                } else if(model == "diamond") {
+                    model_ = std::make_unique<DiamondMobility>(material, temperature);
                 } else {
                     throw InvalidModelError(model);
                 }

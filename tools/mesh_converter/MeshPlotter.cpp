@@ -8,6 +8,7 @@
  * SPDX-License-Identifier: MIT
  */
 
+#include <charconv>
 #include <cmath>
 #include <csignal>
 #include <cstdio>
@@ -17,13 +18,16 @@
 #include <iostream>
 #include <stdexcept>
 #include <string>
+#include <string_view>
+#include <system_error>
 
 #include "TCanvas.h"
 #include "TFile.h"
 #include "TH2.h"
 #include "TStyle.h"
 
-#include "core/utils/log.h"
+#include "core/log/log.h"
+#include "core/utils/env.h"
 #include "core/utils/unit.h"
 #include "tools/field_parser.h"
 #include "tools/units.h"
@@ -62,11 +66,14 @@ int main(int argc, char** argv) {
         }
 
         // Add stream and set default logging level
-        allpix::Log::addStream(std::cout);
+        const auto no_color = allpix::getenv("NO_COLOR");
+        allpix::LoggerManager::getInstance().addStream(
+            std::cout, no_color.has_value() ? allpix::SinkStyle::PLAIN : allpix::SinkStyle::COLOR);
 
         // Install abort handler (CTRL+\) and interrupt handler (CTRL+C)
-        std::signal(SIGQUIT, interrupt_handler);
-        std::signal(SIGINT, interrupt_handler);
+        if(std::signal(SIGQUIT, interrupt_handler) == SIG_ERR || std::signal(SIGINT, interrupt_handler) == SIG_ERR) {
+            LOG(WARNING) << "Could not install signal handlers";
+        }
 
         // Read parameters
         std::string file_name;
@@ -101,8 +108,15 @@ int main(int argc, char** argv) {
             } else if(strcmp(argv[i], "-s") == 0) {
                 scalar_field = true;
             } else if(strcmp(argv[i], "-c") == 0 && (i + 1 < argc)) {
-                slice_cut = static_cast<size_t>(std::atoi(argv[++i]));
-                flag_cut = true;
+                const std::string_view arg{argv[++i]};
+                const auto [ptr, ec] = std::from_chars(arg.data(), arg.data() + arg.size(), slice_cut);
+                if(ec != std::errc() || ptr != arg.data() + arg.size()) {
+                    LOG(ERROR) << "Invalid value \"" << arg << "\" for option -c";
+                    print_help = true;
+                    return_code = 1;
+                } else {
+                    flag_cut = true;
+                }
             } else if(strcmp(argv[i], "-l") == 0) {
                 log_scale = true;
             } else {
@@ -113,7 +127,7 @@ int main(int argc, char** argv) {
         }
 
         // Set log level:
-        allpix::Log::setReportingLevel(log_level);
+        allpix::LoggerManager::getInstance().setGlobalLevel(log_level);
 
         if(file_name.empty()) {
             print_help = true;
@@ -142,18 +156,18 @@ int main(int argc, char** argv) {
         LOG(STATUS) << "Welcome to the Mesh Plotter Tool of Allpix^2 " << ALLPIX_PROJECT_VERSION;
         LOG(STATUS) << "Reading file: " << file_name;
 
-        size_t const firstindex = file_name.find_last_of('_');
-        size_t const lastindex = file_name.find_last_of('.');
-        std::string const observable = file_name.substr(firstindex + 1, lastindex - (firstindex + 1));
+        const size_t firstindex = file_name.find_last_of('_');
+        const size_t lastindex = file_name.find_last_of('.');
+        const std::string observable = file_name.substr(firstindex + 1, lastindex - (firstindex + 1));
 
         // FIXME this should be done in a more elegant way
-        FieldQuantity const quantity = (scalar_field ? FieldQuantity::SCALAR : FieldQuantity::VECTOR);
+        const FieldQuantity quantity = (scalar_field ? FieldQuantity::SCALAR : FieldQuantity::VECTOR);
 
         FieldParser<double> field_parser(quantity);
         auto field_data = field_parser.getByFileName(file_name, units);
-        size_t xdiv = field_data.getDimensions()[0];
-        size_t ydiv = field_data.getDimensions()[1];
-        size_t zdiv = field_data.getDimensions()[2];
+        const size_t xdiv = field_data.getDimensions()[0];
+        const size_t ydiv = field_data.getDimensions()[1];
+        const size_t zdiv = field_data.getDimensions()[2];
 
         LOG(STATUS) << "Number of divisions in x/y/z: " << xdiv << "/" << ydiv << "/" << zdiv;
 
@@ -207,32 +221,26 @@ int main(int argc, char** argv) {
         }
 
         // Create and fill histogram
-        auto* efield_map = new TH2D(Form("%s", observable.c_str()),
-                                    Form("%s;%s", observable.c_str(), axis_titles.c_str()),
-                                    x_bin,
-                                    0,
-                                    x_bin,
-                                    y_bin,
-                                    0,
-                                    y_bin);
-        auto* exfield_map = new TH2D(Form("%s X component", observable.c_str()),
-                                     Form("%s X component;%s", observable.c_str(), axis_titles.c_str()),
+        auto* efield_map =
+            new TH2D(observable.c_str(), (observable + ";" + axis_titles).c_str(), x_bin, 0, x_bin, y_bin, 0, y_bin);
+        auto* exfield_map = new TH2D((observable + " X component").c_str(),
+                                     (observable + " X component;" + axis_titles).c_str(),
                                      x_bin,
                                      0,
                                      x_bin,
                                      y_bin,
                                      0,
                                      y_bin);
-        auto* eyfield_map = new TH2D(Form("%s Y component", observable.c_str()),
-                                     Form("%s Y component;%s", observable.c_str(), axis_titles.c_str()),
+        auto* eyfield_map = new TH2D((observable + " Y component").c_str(),
+                                     (observable + " Y component;" + axis_titles).c_str(),
                                      x_bin,
                                      0,
                                      x_bin,
                                      y_bin,
                                      0,
                                      y_bin);
-        auto* ezfield_map = new TH2D(Form("%s Z component", observable.c_str()),
-                                     Form("%s Z component;%s", observable.c_str(), axis_titles.c_str()),
+        auto* ezfield_map = new TH2D((observable + " Z component").c_str(),
+                                     (observable + " Z component;" + axis_titles).c_str(),
                                      x_bin,
                                      0,
                                      x_bin,
@@ -297,12 +305,12 @@ int main(int argc, char** argv) {
         auto* tf = new TFile(root_file_name.c_str(), "RECREATE");
 
         if(quantity == FieldQuantity::VECTOR) {
-            exfield_map->Write(Form("%s X component", observable.c_str()));
-            eyfield_map->Write(Form("%s Y component", observable.c_str()));
-            ezfield_map->Write(Form("%s Z component", observable.c_str()));
+            exfield_map->Write((observable + " X component").c_str());
+            eyfield_map->Write((observable + " Y component").c_str());
+            ezfield_map->Write((observable + " Z component").c_str());
         }
 
-        efield_map->Write(Form("%s Norm", observable.c_str()));
+        efield_map->Write((observable + " Norm").c_str());
         c1->cd();
         efield_map->Draw("colz");
         c1->SaveAs(output_file_name.c_str());
@@ -311,7 +319,7 @@ int main(int argc, char** argv) {
         allpix::Log::finish();
         return 0;
     } catch(std::exception& e) {
-        LOG(FATAL) << "Failed to plot mesh:\n" << e.what();
+        LOG(ERROR) << "Failed to plot mesh:\n" << e.what();
         allpix::Log::finish();
         return 1;
     }

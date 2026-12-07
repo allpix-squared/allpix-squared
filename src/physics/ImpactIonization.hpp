@@ -20,14 +20,14 @@
 #include "exceptions.h"
 
 #include "core/config/Configuration.hpp"
-#include "core/utils/log.h"
+#include "core/log/log.h"
 #include "core/utils/unit.h"
 #include "objects/SensorCharge.hpp"
 
 namespace allpix {
 
     /**
-     * @ingroup Models
+     * @ingroup PhysicsModels
      * @brief Impact ionization models
      */
     class ImpactIonizationModel {
@@ -63,21 +63,21 @@ namespace allpix {
     };
 
     /**
-     * @ingroup Models
+     * @ingroup PhysicsModels
      * @brief No multiplication
      *
      */
     class NoImpactIonization : virtual public ImpactIonizationModel {
     public:
         NoImpactIonization() : ImpactIonizationModel(std::numeric_limits<double>::max()) {};
-        double operator()(const CarrierType&, double, double) const override { return 1.; };
+        double operator()(const CarrierType& /*type*/, double /*efield_mag*/, double /*step*/) const override { return 1.; };
 
-    private:
-        double gain_factor(const CarrierType&, double) const override { return 1.; };
+    protected:
+        double gain_factor(const CarrierType& /*type*/, double /*efield_mag*/) const override { return 1.; };
     };
 
     /**
-     * @ingroup Models
+     * @ingroup PhysicsModels
      * @brief Massey model for impact ionization
      *
      * Formulae 2a for electrons and 2b for holes, temperature dependence equation 3 of
@@ -93,13 +93,13 @@ namespace allpix {
               hole_a_(Units::get(1.13e6, "/cm")),
               hole_b_(Units::get(1.71e6, "V/cm") + (Units::get(1.09e3, "V/cm/K") * temperature)) {}
 
-    private:
+    protected:
         double gain_factor(const CarrierType& type, double efield_mag) const override {
             if(type == CarrierType::ELECTRON) {
                 return electron_a_ * std::exp(-1. * electron_b_ / efield_mag);
-            } else {
-                return hole_a_ * std::exp(-1. * hole_b_ / efield_mag);
             }
+
+            return hole_a_ * std::exp(-1. * hole_b_ / efield_mag);
         };
 
     protected:
@@ -111,13 +111,14 @@ namespace allpix {
     };
 
     /**
-     * @ingroup Models
+     * @ingroup PhysicsModels
      * @brief Massey model for impact ionization with optimized parameters
      *
      * This is the Massey impact ionization model with updated parameters from fits to measurements performed at CERN within
      * the RD50 collaboration and the CERN EP R&D programme on technologies for future experiments. Values from Table 2 in
      * https://arxiv.org/abs/2211.16543
      */
+    // NOLINTNEXTLINE(misc-multiple-inheritance)
     class MasseyOptimized : virtual public Massey {
     public:
         MasseyOptimized(double temperature, double threshold)
@@ -130,7 +131,7 @@ namespace allpix {
     };
 
     /**
-     * @ingroup Models
+     * @ingroup PhysicsModels
      * @brief van Overstraeten de Man model for impact ionization
      *
      * Taken from https://www.sciencedirect.com/science/article/pii/0038110170901395; Parametrization according to
@@ -150,15 +151,15 @@ namespace allpix {
               hole_a_high_(Units::get(6.71e5, "/cm")), hole_b_low_(Units::get(2.036e6, "V/cm")),
               hole_b_high_(Units::get(1.693e6, "V/cm")) {}
 
-    private:
+    protected:
         double gain_factor(const CarrierType& type, double efield_mag) const override {
             if(type == CarrierType::ELECTRON) {
                 return gamma_ * electron_a_ * std::exp(-(gamma_ * electron_b_ / efield_mag));
-            } else {
-                auto a = (std::abs(efield_mag) > e_zero_ ? hole_a_high_ : hole_a_low_);
-                auto b = (std::abs(efield_mag) > e_zero_ ? hole_b_high_ : hole_b_low_);
-                return gamma_ * a * std::exp(-(gamma_ * b / efield_mag));
             }
+
+            auto a = (std::abs(efield_mag) > e_zero_ ? hole_a_high_ : hole_a_low_);
+            auto b = (std::abs(efield_mag) > e_zero_ ? hole_b_high_ : hole_b_low_);
+            return gamma_ * a * std::exp(-(gamma_ * b / efield_mag));
         };
 
     protected:
@@ -175,7 +176,7 @@ namespace allpix {
     };
 
     /**
-     * @ingroup Models
+     * @ingroup PhysicsModels
      * @brief van Overstraeten de Man model for impact ionization with optimized parameters
      *
      * This is the van Overstraeten de Man impact ionization model with updated parameters from fits to measurements
@@ -185,6 +186,7 @@ namespace allpix {
      * In contrast to the original model from van Overstraeten de Man, this publication uses a parametrization without
      * differentiating between low and high field regions.
      */
+    // NOLINTNEXTLINE(misc-multiple-inheritance)
     class VanOverstraetenDeManOptimized : virtual public VanOverstraetenDeMan {
     public:
         VanOverstraetenDeManOptimized(double temperature, double threshold)
@@ -202,7 +204,7 @@ namespace allpix {
     };
 
     /**
-     * @ingroup Models
+     * @ingroup PhysicsModels
      * @brief Okuto Crowell model for impact ionization
      *
      * Taken from https://www.sciencedirect.com/science/article/pii/0038110175900994. Parametrization according to equations
@@ -216,13 +218,13 @@ namespace allpix {
               hole_ac_(Units::get(0.243, "/V") * (1. + 5.35e-4 * (temperature - 300))),
               hole_bd_(Units::get(6.53e5, "V/cm") * (1. + 5.67e-4 * (temperature - 300))) {}
 
-    private:
+    protected:
         double gain_factor(const CarrierType& type, double efield_mag) const override {
             if(type == CarrierType::ELECTRON) {
                 return electron_ac_ * efield_mag * std::exp(-1 * electron_bd_ * electron_bd_ / efield_mag / efield_mag);
-            } else {
-                return hole_ac_ * efield_mag * std::exp(-1 * hole_bd_ * hole_bd_ / efield_mag / efield_mag);
             }
+
+            return hole_ac_ * efield_mag * std::exp(-1 * hole_bd_ * hole_bd_ / efield_mag / efield_mag);
         };
 
     protected:
@@ -233,13 +235,14 @@ namespace allpix {
     };
 
     /**
-     * @ingroup Models
+     * @ingroup PhysicsModels
      * @brief Okuto Crowell model for impact ionization with optimized parameters
      *
      * This is the Okuto Crowell impact ionization model with updated parameters from fits to measurements
      * performed at CERN within the RD50 collaboration and the CERN EP R&D programme on technologies for future experiments.
      * Values from Table 4 in https://arxiv.org/abs/2211.16543
      */
+    // NOLINTNEXTLINE(misc-multiple-inheritance)
     class OkutoCrowellOptimized : virtual public OkutoCrowell {
     public:
         OkutoCrowellOptimized(double temperature, double threshold)
@@ -252,7 +255,7 @@ namespace allpix {
     };
 
     /**
-     * @ingroup Models
+     * @ingroup PhysicsModels
      * @brief Bologna model for impact ionization
      *
      * Taken from https://ieeexplore.ieee.org/abstract/document/799251, Table 1
@@ -273,13 +276,13 @@ namespace allpix {
               hole_d_(Units::get(1.4043e6, "V/cm") + (Units::get(2.9744e3, "V/cm") * temperature) +
                       (Units::get(1.4829, "V/cm") * std::pow(temperature, 2))) {}
 
-    private:
+    protected:
         double gain_factor(const CarrierType& type, double efield_mag) const override {
             if(type == CarrierType::ELECTRON) {
                 return efield_mag / (electron_a_ + electron_b_ * std::exp(electron_d_ / (efield_mag + electron_c_)));
-            } else {
-                return efield_mag / (hole_a_ + hole_b_ * std::exp(hole_d_ / (efield_mag + hole_c_)));
             }
+
+            return efield_mag / (hole_a_ + hole_b_ * std::exp(hole_d_ / (efield_mag + hole_c_)));
         };
 
         double electron_a_;
@@ -293,7 +296,7 @@ namespace allpix {
     };
 
     /**
-     * @ingroup Models
+     * @ingroup PhysicsModels
      * @brief Custom gain model for charge carriers
      */
     class CustomGain : public ImpactIonizationModel {
@@ -303,20 +306,21 @@ namespace allpix {
             hole_gain_ = configure_gain(config, CarrierType::HOLE);
         };
 
+    protected:
         double gain_factor(const CarrierType& type, double efield_mag) const override {
             if(type == CarrierType::ELECTRON) {
                 return electron_gain_->Eval(efield_mag);
-            } else {
-                return hole_gain_->Eval(efield_mag);
             }
+
+            return hole_gain_->Eval(efield_mag);
         };
 
     private:
         std::unique_ptr<TFormula> electron_gain_;
         std::unique_ptr<TFormula> hole_gain_;
 
-        std::unique_ptr<TFormula> configure_gain(const Configuration& config, const CarrierType type) {
-            std::string name = (type == CarrierType::ELECTRON ? "electrons" : "holes");
+        static std::unique_ptr<TFormula> configure_gain(const Configuration& config, const CarrierType type) {
+            const std::string name = (type == CarrierType::ELECTRON ? "electrons" : "holes");
             auto function = config.get<std::string>("multiplication_function_" + name);
             auto parameters = config.getArray<double>("multiplication_parameters_" + name, {});
 
@@ -365,7 +369,7 @@ namespace allpix {
         explicit ImpactIonization(const Configuration& config) {
             try {
                 auto model = config.get<std::string>("multiplication_model", "none");
-                std::transform(model.begin(), model.end(), model.begin(), ::tolower);
+                std::ranges::transform(model, model.begin(), ::tolower);
                 auto temperature = config.get<double>("temperature");
                 auto threshold = config.get<double>("multiplication_threshold");
 

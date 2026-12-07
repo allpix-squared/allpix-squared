@@ -26,10 +26,10 @@
 #include "core/config/ConfigManager.hpp"
 #include "core/config/Configuration.hpp"
 #include "core/geometry/Detector.hpp"
+#include "core/log/log.h"
 #include "core/messenger/Messenger.hpp"
 #include "core/module/Event.hpp"
 #include "core/utils/distributions.h"
-#include "core/utils/log.h"
 #include "core/utils/unit.h"
 #include "objects/DepositedCharge.hpp"
 #include "objects/MCParticle.hpp"
@@ -42,7 +42,7 @@ using namespace allpix;
 DepositionPointChargeModule::DepositionPointChargeModule(Configuration& config,
                                                          Messenger* messenger,
                                                          std::shared_ptr<Detector> detector)
-    : Module(config, detector), messenger_(messenger), detector_(std::move(detector)) {
+    : DetectorModule(config, messenger, std::move(detector)) {
     // Enable multithreading of this module if multithreading is enabled
     allow_multithreading();
 
@@ -77,7 +77,7 @@ DepositionPointChargeModule::DepositionPointChargeModule(Configuration& config,
 
 void DepositionPointChargeModule::initialize() {
 
-    detector_model_ = detector_->getModel();
+    detector_model_ = getDetector()->getModel();
     output_plots_ = config_.get<bool>("output_plots");
     output_plots_bins_per_um_ = config_.get<int>("output_plots_bins_per_um");
 
@@ -94,7 +94,7 @@ void DepositionPointChargeModule::initialize() {
         // To get the step size, look at the intersection points along the MIP direction starting from the centre of the
         // sensitive region
         auto centre_position = detector_model_->getMatrixCenter();
-        auto [start_local, end_local] = SensorIntersection(centre_position);
+        auto [start_local, end_local] = sensor_intersection(centre_position);
         step_size_ = sqrt((end_local - start_local).Mag2()) / granularity;
 
         // We should deposit the equivalent of about 80 e/h pairs per micro meter (80`000 per mm):
@@ -123,9 +123,9 @@ void DepositionPointChargeModule::initialize() {
         auto events = conf_manager->getGlobalConfiguration().get<unsigned int>("number_of_events");
         scan_coordinates_ = config_.getArray<std::string>("scan_coordinates", {"x", "y", "z"});
 
-        scan_x_ = std::find(scan_coordinates_.begin(), scan_coordinates_.end(), "x") != scan_coordinates_.end();
-        scan_y_ = std::find(scan_coordinates_.begin(), scan_coordinates_.end(), "y") != scan_coordinates_.end();
-        scan_z_ = std::find(scan_coordinates_.begin(), scan_coordinates_.end(), "z") != scan_coordinates_.end();
+        scan_x_ = std::ranges::find(scan_coordinates_, "x") != scan_coordinates_.end();
+        scan_y_ = std::ranges::find(scan_coordinates_, "y") != scan_coordinates_.end();
+        scan_z_ = std::ranges::find(scan_coordinates_, "z") != scan_coordinates_.end();
 
         no_of_coordinates_ = scan_coordinates_.size();
 
@@ -199,7 +199,7 @@ void DepositionPointChargeModule::initialize() {
             static_cast<int>(output_plots_bins_per_um_ * Units::convert(detector_model_->getPixelSize().y(), "um"));
         auto bins_z =
             static_cast<int>(output_plots_bins_per_um_ * Units::convert(detector_model_->getSensorSize().z(), "um"));
-        deposition_position_xy =
+        deposition_position_xy_ =
             CreateHistogram<TH2D>("deposition_position_xy",
                                   "In-pixel deposition position, x-y plane;x [#mum];y [#mum]",
                                   bins_x,
@@ -208,7 +208,7 @@ void DepositionPointChargeModule::initialize() {
                                   bins_y,
                                   -static_cast<double>(Units::convert(detector_model_->getPixelSize().y() / 2, "um")),
                                   static_cast<double>(Units::convert(detector_model_->getPixelSize().y() / 2, "um")));
-        deposition_position_xz =
+        deposition_position_xz_ =
             CreateHistogram<TH2D>("deposition_position_xz",
                                   "In-pixel deposition position, x-z plane;x [#mum];z [#mum]",
                                   bins_x,
@@ -217,7 +217,7 @@ void DepositionPointChargeModule::initialize() {
                                   bins_z,
                                   -static_cast<double>(Units::convert(detector_model_->getSensorSize().z() / 2, "um")),
                                   static_cast<double>(Units::convert(detector_model_->getSensorSize().z() / 2, "um")));
-        deposition_position_yz =
+        deposition_position_yz_ =
             CreateHistogram<TH2D>("deposition_position_yz",
                                   "In-pixel deposition position, y-z plane;y [#mum];z [#mum]",
                                   bins_y,
@@ -227,9 +227,9 @@ void DepositionPointChargeModule::initialize() {
                                   -static_cast<double>(Units::convert(detector_model_->getSensorSize().z() / 2, "um")),
                                   static_cast<double>(Units::convert(detector_model_->getSensorSize().z() / 2, "um")));
 
-        deposition_position_xy->SetOption("colz");
-        deposition_position_xz->SetOption("colz");
-        deposition_position_yz->SetOption("colz");
+        deposition_position_xy_->SetOption("colz");
+        deposition_position_xz_->SetOption("colz");
+        deposition_position_yz_->SetOption("colz");
     }
 }
 
@@ -279,9 +279,9 @@ void DepositionPointChargeModule::run(Event* event) {
     } else {
         // Calculate random offset from configured position
         auto shift = [&](auto size) {
-            double const dx = allpix::normal_distribution<double>(0, size)(event->getRandomEngine());
-            double const dy = allpix::normal_distribution<double>(0, size)(event->getRandomEngine());
-            double const dz = allpix::normal_distribution<double>(0, size)(event->getRandomEngine());
+            const double dx = allpix::normal_distribution<double>(0, size)(event->getRandomEngine());
+            const double dy = allpix::normal_distribution<double>(0, size)(event->getRandomEngine());
+            const double dz = allpix::normal_distribution<double>(0, size)(event->getRandomEngine());
             return ROOT::Math::XYZVector(dx, dy, dz);
         };
 
@@ -291,23 +291,23 @@ void DepositionPointChargeModule::run(Event* event) {
 
     // Create charge carriers at requested position
     if(type_ == SourceType::MIP) {
-        DepositLine(event, position);
+        deposit_line(event, position);
     } else {
-        DepositPoint(event, position);
+        deposit_point(event, position);
         if(output_plots_) {
             auto [xpixel, ypixel] = detector_model_->getPixelIndex(position);
             auto inPixelPos = position - detector_model_->getPixelCenter(xpixel, ypixel);
             auto in_pixel_um_x = static_cast<double>(Units::convert(inPixelPos.x(), "um"));
             auto in_pixel_um_y = static_cast<double>(Units::convert(inPixelPos.y(), "um"));
             auto in_pixel_um_z = static_cast<double>(Units::convert(position.z(), "um"));
-            deposition_position_xy->Fill(in_pixel_um_x, in_pixel_um_y);
-            deposition_position_xz->Fill(in_pixel_um_x, in_pixel_um_z);
-            deposition_position_yz->Fill(in_pixel_um_y, in_pixel_um_z);
+            deposition_position_xy_->Fill(in_pixel_um_x, in_pixel_um_y);
+            deposition_position_xz_->Fill(in_pixel_um_x, in_pixel_um_z);
+            deposition_position_yz_->Fill(in_pixel_um_y, in_pixel_um_z);
         }
     }
 }
 
-void DepositionPointChargeModule::DepositPoint(Event* event, const ROOT::Math::XYZPoint& position) {
+void DepositionPointChargeModule::deposit_point(Event* event, const ROOT::Math::XYZPoint& position) {
     // Vector of deposited charges and their "MCParticle"
     std::vector<DepositedCharge> charges;
     std::vector<MCParticle> mcparticles;
@@ -319,29 +319,29 @@ void DepositionPointChargeModule::DepositPoint(Event* event, const ROOT::Math::X
         return;
     }
 
-    auto position_global = detector_->getGlobalPosition(position);
+    auto position_global = getDetector()->getGlobalPosition(position);
 
     // Start and stop position is the same for the MCParticle
     mcparticles.emplace_back(position, position_global, position, position_global, -1, 0., 0.);
     LOG(DEBUG) << "Generated MCParticle at global position " << Units::display(position_global, {"um", "mm"})
-               << " in detector " << detector_->getName();
+               << " in detector " << getDetector()->getName();
     // Count electrons and holes:
     mcparticles.back().setTotalDepositedCharge(2 * carriers_);
 
     charges.emplace_back(position, position_global, CarrierType::ELECTRON, carriers_, 0., 0., &(mcparticles.back()));
     charges.emplace_back(position, position_global, CarrierType::HOLE, carriers_, 0., 0., &(mcparticles.back()));
     LOG(DEBUG) << "Deposited " << carriers_ << " charge carriers of both types at global position "
-               << Units::display(position_global, {"um", "mm"}) << " in detector " << detector_->getName();
+               << Units::display(position_global, {"um", "mm"}) << " in detector " << getDetector()->getName();
 
     // Dispatch the messages to the framework
-    auto mcparticle_message = std::make_shared<MCParticleMessage>(std::move(mcparticles), detector_);
+    auto mcparticle_message = std::make_shared<MCParticleMessage>(std::move(mcparticles), getDetector());
     messenger_->dispatchMessage(this, std::move(mcparticle_message), event);
 
-    auto deposit_message = std::make_shared<DepositedChargeMessage>(std::move(charges), detector_);
+    auto deposit_message = std::make_shared<DepositedChargeMessage>(std::move(charges), getDetector());
     messenger_->dispatchMessage(this, std::move(deposit_message), event);
 }
 
-void DepositionPointChargeModule::DepositLine(Event* event, const ROOT::Math::XYZPoint& position) {
+void DepositionPointChargeModule::deposit_line(Event* event, const ROOT::Math::XYZPoint& position) {
     // Vector of deposited charges and their "MCParticle"
     std::vector<DepositedCharge> charges;
     std::vector<MCParticle> mcparticles;
@@ -355,16 +355,16 @@ void DepositionPointChargeModule::DepositLine(Event* event, const ROOT::Math::XY
     // Start and end position of MCParticle:
     // End point is the intersection along the line to the box. Start position is also that, but in the other direction.
     // The given position is a point the line intersects. Need to extrapolate to surfaces using this
-    auto [start_local, end_local] = SensorIntersection(position);
-    ROOT::Math::XYZPoint const start_global = detector_->getGlobalPosition(start_local);
-    ROOT::Math::XYZPoint const end_global = detector_->getGlobalPosition(end_local);
+    auto [start_local, end_local] = sensor_intersection(position);
+    const ROOT::Math::XYZPoint start_global = getDetector()->getGlobalPosition(start_local);
+    const ROOT::Math::XYZPoint end_global = getDetector()->getGlobalPosition(end_local);
 
     // Total number of carriers will be:
     auto charge = static_cast<unsigned int>(carriers_ * sqrt((end_local - start_local).Mag2()) / step_size_);
     // Create MCParticle:
     mcparticles.emplace_back(start_local, start_global, end_local, end_global, -1, 0., 0.);
     LOG(DEBUG) << "Generated MCParticle with start " << Units::display(start_global, {"um", "mm"}) << " and end "
-               << Units::display(end_global, {"um", "mm"}) << " in detector " << detector_->getName();
+               << Units::display(end_global, {"um", "mm"}) << " in detector " << getDetector()->getName();
     // Count electrons and holes:
     mcparticles.back().setTotalDepositedCharge(2 * charge);
     LOG(DEBUG) << "Total charge of " << 2 * charge << " deposited over a line length of "
@@ -374,13 +374,13 @@ void DepositionPointChargeModule::DepositLine(Event* event, const ROOT::Math::XY
     auto position_local = start_local;
     while(position_local.x() <= end_local.x() && position_local.y() <= end_local.y() &&
           position_local.z() <= end_local.z()) {
-        auto position_global = detector_->getGlobalPosition(position_local);
+        auto position_global = getDetector()->getGlobalPosition(position_local);
 
         charges.emplace_back(
             position_local, position_global, CarrierType::ELECTRON, carriers_, 0., 0., &(mcparticles.back()));
         charges.emplace_back(position_local, position_global, CarrierType::HOLE, carriers_, 0., 0., &(mcparticles.back()));
         LOG(TRACE) << "Deposited " << carriers_ << " charge carriers of both types at global position "
-                   << Units::display(position_global, {"um", "mm"}) << " in detector " << detector_->getName();
+                   << Units::display(position_global, {"um", "mm"}) << " in detector " << getDetector()->getName();
 
         if(output_plots_) {
             auto [xpixel, ypixel] = detector_model_->getPixelIndex(position_local);
@@ -388,24 +388,24 @@ void DepositionPointChargeModule::DepositLine(Event* event, const ROOT::Math::XY
             auto in_pixel_um_x = static_cast<double>(Units::convert(inPixelPos.x(), "um"));
             auto in_pixel_um_y = static_cast<double>(Units::convert(inPixelPos.y(), "um"));
             auto in_pixel_um_z = static_cast<double>(Units::convert(position_local.z(), "um"));
-            deposition_position_xy->Fill(in_pixel_um_x, in_pixel_um_y);
-            deposition_position_xz->Fill(in_pixel_um_x, in_pixel_um_z);
-            deposition_position_yz->Fill(in_pixel_um_y, in_pixel_um_z);
+            deposition_position_xy_->Fill(in_pixel_um_x, in_pixel_um_y);
+            deposition_position_xz_->Fill(in_pixel_um_x, in_pixel_um_z);
+            deposition_position_yz_->Fill(in_pixel_um_y, in_pixel_um_z);
         }
 
         position_local += step_size_ * mip_direction_;
     }
 
     // Dispatch the messages to the framework
-    auto mcparticle_message = std::make_shared<MCParticleMessage>(std::move(mcparticles), detector_);
+    auto mcparticle_message = std::make_shared<MCParticleMessage>(std::move(mcparticles), getDetector());
     messenger_->dispatchMessage(this, std::move(mcparticle_message), event);
 
-    auto deposit_message = std::make_shared<DepositedChargeMessage>(std::move(charges), detector_);
+    auto deposit_message = std::make_shared<DepositedChargeMessage>(std::move(charges), getDetector());
     messenger_->dispatchMessage(this, std::move(deposit_message), event);
 }
 
 std::tuple<ROOT::Math::XYZPoint, ROOT::Math::XYZPoint>
-DepositionPointChargeModule::SensorIntersection(const ROOT::Math::XYZPoint& line_origin) const {
+DepositionPointChargeModule::sensor_intersection(const ROOT::Math::XYZPoint& line_origin) const {
     // We have to be centered around the sensor box. This means we need to shift by the matrix center
     auto translation_local =
         ROOT::Math::Translation3D(static_cast<ROOT::Math::XYZVector>(detector_model_->getMatrixCenter()));
@@ -425,9 +425,15 @@ DepositionPointChargeModule::SensorIntersection(const ROOT::Math::XYZPoint& line
         intersection_end_point = intersection_end_point ? intersection_end_point : translation_local.Inverse()(line_origin);
     }
 
-    if(!intersection_start_point || !intersection_end_point || (intersection_start_point == intersection_end_point)) {
+    // Make sure we have values - this should always be the case
+    if(!intersection_start_point || !intersection_end_point) {
         LOG(ERROR) << "The requested line with origin " << line_origin << " and direction " << mip_direction_
                    << " does not intersect with the sensor.";
+        throw ModuleError("Line does not intersect with sensor");
+    }
+    if(intersection_start_point == intersection_end_point) {
+        LOG(ERROR) << "The requested line with origin " << line_origin << " and direction " << mip_direction_
+                   << " only touches the sensor in a single point.";
     }
     LOG(DEBUG) << "Lower intersect position: " << Units::display(intersection_start_point.value(), {"um", "mm"})
                << ", upper intersect position: " << Units::display(intersection_end_point.value(), {"um", "mm"});

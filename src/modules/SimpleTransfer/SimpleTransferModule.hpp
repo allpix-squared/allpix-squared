@@ -38,7 +38,7 @@ namespace allpix {
      * propagated charges within a certain distance from the implants and within the pixel grid, charges in the rest of the
      * sensor are ignored. The module combines all the propagated charges to a set of charges at a specific pixel.
      */
-    class SimpleTransferModule : public Module {
+    class SimpleTransferModule : public DetectorModule {
     public:
         /**
          * @brief Constructor for this detector-specific module
@@ -55,8 +55,9 @@ namespace allpix {
 
         /**
          * @brief Transfer the propagated charges to the pixels
+         * @param event Pointer to the event the module is running
          */
-        void run(Event*) override;
+        void run(Event* event) override;
 
         /**
          * @brief Display statistical summary
@@ -64,12 +65,9 @@ namespace allpix {
         void finalize() override;
 
     private:
-        Messenger* messenger_;
+        std::shared_ptr<const DetectorModel> model_;
 
-        std::shared_ptr<Detector> detector_;
-        std::shared_ptr<DetectorModel> model_;
-
-        Histogram<TH1D> drift_time_histo;
+        Histogram<TH1D> drift_time_histo_;
 
         // Configuration parameters:
         double max_depth_distance_{};

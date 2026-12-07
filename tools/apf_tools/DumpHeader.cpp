@@ -9,6 +9,7 @@
  * SPDX-License-Identifier: MIT
  */
 
+#include <charconv>
 #include <cstddef>
 #include <cstdlib>
 #include <cstring>
@@ -16,9 +17,12 @@
 #include <iostream>
 #include <stdexcept>
 #include <string>
+#include <string_view>
+#include <system_error>
 #include <vector>
 
-#include "core/utils/log.h"
+#include "core/log/log.h"
+#include "core/utils/env.h"
 #include "core/utils/unit.h"
 #include "tools/field_parser.h"
 #include "tools/units.h"
@@ -57,7 +61,9 @@ int main(int argc, const char* argv[]) {
         register_units();
 
         // Add cout as the default logging stream
-        Log::addStream(std::cout);
+        const auto no_color = allpix::getenv("NO_COLOR");
+        allpix::LoggerManager::getInstance().addStream(
+            std::cout, no_color.has_value() ? allpix::SinkStyle::PLAIN : allpix::SinkStyle::COLOR);
 
         // If no arguments are provided, print the help:
         bool print_help = false;
@@ -75,13 +81,19 @@ int main(int argc, const char* argv[]) {
                 print_help = true;
             } else if(strcmp(argv[i], "-v") == 0 && (i + 1 < argc)) {
                 try {
-                    LogLevel const log_level = Log::getLevelFromString(std::string(argv[++i]));
-                    Log::setReportingLevel(log_level);
+                    const auto log_level = Log::getLevelFromString(std::string(argv[++i]));
+                    LoggerManager::getInstance().setGlobalLevel(log_level);
                 } catch(std::invalid_argument& e) {
                     LOG(ERROR) << "Invalid verbosity level \"" << std::string(argv[i]) << "\", ignoring overwrite";
                 }
             } else if(strcmp(argv[i], "--values") == 0 && (i + 1 < argc)) {
-                n = static_cast<size_t>(std::atoi(argv[++i]));
+                const std::string_view arg{argv[++i]};
+                const auto [ptr, ec] = std::from_chars(arg.data(), arg.data() + arg.size(), n);
+                if(ec != std::errc() || ptr != arg.data() + arg.size()) {
+                    LOG(ERROR) << "Invalid value \"" << arg << "\" for option --values";
+                    print_help = true;
+                    return_code = 1;
+                }
             } else if(strcmp(argv[i], "--units") == 0 && (i + 1 < argc)) {
                 units = std::string(argv[++i]);
             } else {
@@ -117,7 +129,7 @@ int main(int argc, const char* argv[]) {
         }
 
     } catch(std::exception& e) {
-        LOG(FATAL) << "Fatal internal error" << '\n' << e.what() << '\n' << "Cannot continue.";
+        LOG(ERROR) << "Fatal internal error" << '\n' << e.what() << '\n' << "Cannot continue.";
         return_code = 127;
     }
 

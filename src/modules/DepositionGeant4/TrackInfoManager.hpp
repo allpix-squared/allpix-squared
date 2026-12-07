@@ -11,7 +11,7 @@
  */
 
 #ifndef TrackInfoManager_H
-#define TrackInfoManager_H 1
+#define TrackInfoManager_H
 
 #include <map>
 
@@ -41,7 +41,7 @@ namespace allpix {
          * This factory method will take care that it will only assign every track id once for this
          * TrackInfoManager instance, until reset @see #resetTrackInfoManager
          */
-        std::unique_ptr<TrackInfoG4> makeTrackInfo(const G4Track* const track);
+        std::unique_ptr<TrackInfoG4> makeTrackInfo(const G4Track* track);
 
         /**
          * @brief Will take a MCTrack and attempt to store it
@@ -89,7 +89,7 @@ namespace allpix {
          * @return Const pointer to the MCTrack object or a nullptr if track_id is not found
          * @warning Results are invalidated by any reallocation iof the internal #stored_tracks_ vector
          */
-        MCTrack const* findMCTrack(int track_id) const;
+        const MCTrack* findMCTrack(int track_id) const;
 
     private:
         /**
@@ -118,7 +118,7 @@ namespace allpix {
         // Ids ins same order as tracks stored in #stored_tracks_
         std::vector<int> stored_track_ids_;
         // Id to index in #stored_tracks_ for easier handling
-        std::map<int, MCTrack const*> id_to_track_;
+        std::map<int, const MCTrack*> id_to_track_;
     };
 } // namespace allpix
 #endif /* TrackInfoManager_H */

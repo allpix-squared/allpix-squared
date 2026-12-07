@@ -23,18 +23,18 @@
 
 #include "core/config/exceptions.h"
 #include "core/geometry/GeometryManager.hpp"
+#include "core/log/log.h"
 #include "core/messenger/Messenger.hpp"
 #include "core/module/Module.hpp"
-#include "core/utils/log.h"
 #include "core/utils/unit.h"
 #include "tools/field_parser.h"
 
 using namespace allpix;
 
 MagneticFieldReaderModule::MagneticFieldReaderModule(Configuration& config,
-                                                     Messenger* /*unused*/,
+                                                     Messenger* messenger,
                                                      GeometryManager* geo_manager)
-    : Module(config), geometryManager_(geo_manager) {
+    : UniqueModule(config, messenger, geo_manager) {
     // Enable multithreading of this module if multithreading is enabled
     allow_multithreading();
 }
@@ -52,9 +52,9 @@ void MagneticFieldReaderModule::initialize() {
 
         auto b_field = config_.get<ROOT::Math::XYZVector>("magnetic_field", ROOT::Math::XYZVector());
 
-        MagneticFieldFunction const function = [b_field](const ROOT::Math::XYZPoint&) noexcept { return b_field; };
+        const MagneticFieldFunction function = [b_field](const ROOT::Math::XYZPoint&) noexcept { return b_field; };
 
-        geometryManager_->setMagneticFieldFunction(function, type);
+        getGeometryManager()->setMagneticFieldFunction(function, type);
         LOG(INFO) << "Set constant magnetic field: " << Units::display(b_field, {"T", "mT"});
     } else if(field_model == MagneticField::MESH) {
         type = MagneticFieldType::CUSTOM;
@@ -68,7 +68,7 @@ void MagneticFieldReaderModule::initialize() {
         auto ncells = field_data.getDimensions(); // Number of cells in each direction of the field mesh
         auto field_mesh = field_data.getData();   // The field mesh B-field data as a flattened array
 
-        MagneticFieldFunction const function =
+        const MagneticFieldFunction function =
             [fallback_field, field_mesh, fieldsize, ncells, offset](const ROOT::Math::XYZPoint& coord) {
                 // Find the nearest field mesh cell to the given input coordinate (assuming the mesh is centered about the
                 // origin)
@@ -94,16 +94,16 @@ void MagneticFieldReaderModule::initialize() {
                 return ROOT::Math::XYZVector(bfieldx, bfieldy, bfieldz);
             };
 
-        geometryManager_->setMagneticFieldFunction(function, type);
+        getGeometryManager()->setMagneticFieldFunction(function, type);
         LOG(INFO) << "Set meshed magnetic field from file";
     }
 
-    auto detectors = geometryManager_->getDetectors();
+    auto detectors = getGeometryManager()->getDetectors();
     for(auto& detector : detectors) {
         // TODO(simonspa): the magnetic field is calculated once for the center position of the detector. This could be
         // extended to a function enabling a gradient in the magnetic field inside the sensor
         auto position = detector->getPosition();
-        detector->setMagneticField(detector->getOrientation().Inverse() * geometryManager_->getMagneticField(position));
+        detector->setMagneticField(detector->getOrientation().Inverse() * getGeometryManager()->getMagneticField(position));
         LOG(DEBUG) << "Magnetic field in detector " << detector->getName() << ": "
                    << Units::display(detector->getMagneticField(detector->getLocalPosition(position)), {"T", "mT"});
     }

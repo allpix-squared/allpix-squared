@@ -19,7 +19,8 @@
 #include <iostream>
 #include <map>
 
-#include "core/utils/log.h"
+#include "core/log/log.h"
+#include "core/utils/text.h"
 #include "core/utils/unit.h"
 
 #include <cereal/archives/portable_binary.hpp>
@@ -31,7 +32,7 @@
 #include <utility>
 
 // Mime type version for APF files
-// NOLINTNEXTLINE(cppcoreguidelines-macro-to-enum)
+// NOLINTNEXTLINE(cppcoreguidelines-macro-to-enum,cppcoreguidelines-macro-usage)
 #define APF_MIME_TYPE_VERSION 2
 
 namespace allpix {
@@ -113,8 +114,8 @@ namespace allpix {
          */
         size_t getDimensionality() const {
             size_t dim = 3;
-            dim -= (dimensions_[0] == 1 ? 1u : 0);
-            dim -= (dimensions_[1] == 1 ? 1u : 0);
+            dim -= (dimensions_[0] == 1 ? 1U : 0);
+            dim -= (dimensions_[1] == 1 ? 1U : 0);
             return dim;
         }
 
@@ -135,7 +136,7 @@ namespace allpix {
         friend class cereal::access;
 
         // Versioned serialization function:
-        template <class Archive> void serialize(Archive& archive, std::uint32_t const version) {
+        template <class Archive> void serialize(Archive& archive, const std::uint32_t version) {
             // For now, we only know one version of this file type:
             if(version < 1 || version > 2) {
                 throw std::runtime_error("unknown format version " + std::to_string(version));
@@ -159,7 +160,7 @@ namespace allpix {
 namespace cereal::detail {
     template <class T> struct Version<allpix::FieldData<T>> {
         static const std::uint32_t version;
-        static std::uint32_t registerVersion() {
+        static std::uint32_t registerVersion() noexcept {
             ::cereal::detail::StaticObject<Versions>::getInstance().mapping.emplace(
                 std::type_index(typeid(allpix::FieldData<T>)).hash_code(), APF_MIME_TYPE_VERSION);
             return APF_MIME_TYPE_VERSION;
@@ -187,9 +188,8 @@ namespace allpix {
          * @param quantity Quantity of individual field points, vector (three values per point) or scalar (one value per
          * point)
          */
-        explicit FieldParser(const FieldQuantity quantity)
-            : N_(static_cast<std::underlying_type_t<FieldQuantity>>(quantity)) {};
-        ~FieldParser() = default;
+        explicit FieldParser(const FieldQuantity quantity) noexcept
+            : n_(static_cast<std::underlying_type_t<FieldQuantity>>(quantity)) {};
 
         /**
          * @brief Parse a file and retrieve the field data.
@@ -283,7 +283,7 @@ namespace allpix {
 
             // Parse the file with cereal, scope ensures flushing:
             try {
-                cereal::PortableBinaryInputArchive archive(file);
+                cereal::PortableBinaryInputArchive archive(file); // NOLINT(misc-const-correctness)
                 archive(field_data);
             } catch(cereal::Exception& e) {
                 throw std::runtime_error(e.what());
@@ -291,7 +291,7 @@ namespace allpix {
 
             // Check that we have the right number of vector entries
             auto dimensions = field_data.getDimensions();
-            if(field_data.getData()->size() != dimensions[0] * dimensions[1] * dimensions[2] * N_) {
+            if(field_data.getData()->size() != dimensions[0] * dimensions[1] * dimensions[2] * n_) {
                 throw std::runtime_error("invalid data");
             }
 
@@ -305,7 +305,7 @@ namespace allpix {
          */
         void check_unit_match(const std::string& file_units, const std::string& units) {
             // If we read "##SEED#" or a number, the file is provided in the original format and we ignore it.
-            if(file_units == "##SEED##" || std::all_of(file_units.begin(), file_units.end(), ::isdigit)) {
+            if(file_units == "##SEED##" || std::ranges::all_of(file_units, ::isdigit)) {
                 LOG(DEBUG) << "INIT file does not contain unit information. Header states \"" << file_units << "\"";
             } else if(file_units == "internal") { // File reports internal units
                 // Parser requests unit conversion:
@@ -350,13 +350,17 @@ namespace allpix {
             }
             file >> tmp >> tmp >> tmp; // ignore the incident pion direction
             file >> tmp >> tmp >> tmp; // ignore the magnetic field (specify separately)
-            double thickness = NAN, xpixsz = NAN, ypixsz = NAN;
+            double thickness = NAN;
+            double xpixsz = NAN;
+            double ypixsz = NAN;
             file >> thickness >> xpixsz >> ypixsz;
             thickness = Units::get(thickness, "um");
             xpixsz = Units::get(xpixsz, "um");
             ypixsz = Units::get(ypixsz, "um");
             file >> tmp >> tmp >> tmp >> tmp; // ignore temperature, flux, rhe (?) and new_drde (?)
-            size_t xsize = 0, ysize = 0, zsize = 0;
+            size_t xsize = 0;
+            size_t ysize = 0;
+            size_t zsize = 0;
             file >> xsize >> ysize >> zsize;
             file >> tmp;
 
@@ -365,7 +369,7 @@ namespace allpix {
             }
             auto field = std::make_shared<std::vector<double>>();
             auto vertices = xsize * ysize * zsize;
-            field->resize(vertices * N_);
+            field->resize(vertices * n_);
 
             // Loop through all the field data
             for(size_t i = 0; i < vertices; ++i) {
@@ -378,7 +382,9 @@ namespace allpix {
                 }
 
                 // Get index of field
-                size_t xind = 0, yind = 0, zind = 0;
+                size_t xind = 0;
+                size_t yind = 0;
+                size_t zind = 0;
                 file >> xind >> yind >> zind;
 
                 if(file.fail() || xind > xsize || yind > ysize || zind > zsize) {
@@ -389,12 +395,12 @@ namespace allpix {
                 zind--;
 
                 // Loop through components of field
-                for(size_t j = 0; j < N_; ++j) {
+                for(size_t j = 0; j < n_; ++j) {
                     double input = NAN;
                     file >> input;
 
                     // Set the field at a position
-                    (*field)[(xind * ysize * zsize * N_) + (yind * zsize * N_) + (zind * N_) + j] = Units::get(input, units);
+                    (*field)[(xind * ysize * zsize * n_) + (yind * zsize * n_) + (zind * n_) + j] = Units::get(input, units);
                 }
             }
             LOG_PROGRESS(INFO, "read_init") << "Reading field data: finished.";
@@ -406,7 +412,7 @@ namespace allpix {
                                 norm);
         }
 
-        size_t N_;
+        size_t n_;
         std::map<std::filesystem::path, FieldData<T>> field_map_;
     };
 
@@ -424,8 +430,7 @@ namespace allpix {
          * point)
          */
         explicit FieldWriter(const FieldQuantity quantity)
-            : N_(static_cast<std::underlying_type_t<FieldQuantity>>(quantity)) {};
-        ~FieldWriter() = default;
+            : n_(static_cast<std::underlying_type_t<FieldQuantity>>(quantity)) {};
 
         /**
          * @brief Write the field to a file
@@ -444,7 +449,7 @@ namespace allpix {
             auto path = std::filesystem::weakly_canonical(file_name);
 
             auto dimensions = field_data.getDimensions();
-            if(field_data.getData()->size() != N_ * dimensions[0] * dimensions[1] * dimensions[2]) {
+            if(field_data.getData()->size() != n_ * dimensions[0] * dimensions[1] * dimensions[2]) {
                 throw std::runtime_error("invalid field dimensions");
             }
 
@@ -479,7 +484,7 @@ namespace allpix {
 
             // Write the file with cereal:
             try {
-                cereal::PortableBinaryOutputArchive archive(file);
+                cereal::PortableBinaryOutputArchive archive(file); // NOLINT(misc-const-correctness)
                 archive(field_data);
             } catch(cereal::Exception& e) {
                 throw std::runtime_error(e.what());
@@ -518,7 +523,7 @@ namespace allpix {
 
             // Write the data block:
             auto data = field_data.getData();
-            auto max_points = data->size() / N_;
+            auto max_points = data->size() / n_;
 
             for(size_t xind = 0; xind < dimensions[0]; ++xind) {
                 for(size_t yind = 0; yind < dimensions[1]; ++yind) {
@@ -527,10 +532,10 @@ namespace allpix {
                         file << xind + 1 << " " << yind + 1 << " " << zind + 1;
 
                         // Vector or scalar field:
-                        for(size_t j = 0; j < N_; j++) {
+                        for(size_t j = 0; j < n_; j++) {
                             file << " "
-                                 << Units::convert(data->at(xind * dimensions[1] * dimensions[2] * N_ +
-                                                            yind * dimensions[2] * N_ + zind * N_ + j),
+                                 << Units::convert(data->at(xind * dimensions[1] * dimensions[2] * n_ +
+                                                            yind * dimensions[2] * n_ + zind * n_ + j),
                                                    units);
                         }
                         // End this line
@@ -544,7 +549,7 @@ namespace allpix {
             LOG_PROGRESS(INFO, "write_init") << "Writing field data: finished.";
         }
 
-        size_t N_;
+        size_t n_;
     };
 } // namespace allpix
 

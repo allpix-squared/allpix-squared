@@ -29,14 +29,16 @@ namespace allpix {
     std::vector<std::shared_ptr<T>> GeometryManager::getExternalObjects(const std::string& associated_name,
                                                                         const std::regex& regex) const {
         std::vector<std::shared_ptr<T>> matched_objects;
-        try {
-            for(const auto& [key, object] : external_objects_.at(typeid(T))) {
-                const auto& [name, id] = key;
-                if(name == associated_name && std::regex_match(id, regex)) {
-                    matched_objects.push_back(std::static_pointer_cast<T>(object));
-                }
+        const auto type_objects = external_objects_.find(typeid(T));
+        if(type_objects == external_objects_.end()) {
+            return matched_objects;
+        }
+
+        for(const auto& [key, object] : type_objects->second) {
+            const auto& [name, id] = key;
+            if(name == associated_name && std::regex_match(id, regex)) {
+                matched_objects.push_back(std::static_pointer_cast<T>(object));
             }
-        } catch(std::out_of_range&) {
         }
 
         return matched_objects;
@@ -48,7 +50,7 @@ namespace allpix {
     template <typename T>
     void GeometryManager::setExternalObject(const std::string& associated_name,
                                             const std::string& id,
-                                            std::shared_ptr<T> external_object) {
+                                            const std::shared_ptr<T>& external_object) {
         external_objects_[typeid(T)][std::make_pair(associated_name, id)] = std::static_pointer_cast<void>(external_object);
 
         external_object_names_.insert(associated_name);

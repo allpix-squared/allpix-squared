@@ -11,6 +11,7 @@
 
 #include "WorkerRunManager.hpp"
 
+#include <array>
 #include <atomic>
 #include <vector>
 
@@ -33,20 +34,15 @@
 #include <G4ios.hh>
 #include <Randomize.hh>
 
+#include "core/log/log.h"
 #include "core/module/exceptions.h"
 #include "core/utils/enum.h"
-#include "core/utils/log.h"
 #include "tools/geant4/G4ExceptionHandler.hpp"
 #include "tools/geant4/G4LoggingDestination.hpp"
 #include "tools/geant4/MTRunManager.hpp"
 #include "tools/geant4/SensitiveDetectorAndFieldConstruction.hpp"
 
 using namespace allpix;
-
-namespace {
-    // counter to give each worker a unique id
-    std::atomic<int> counter;
-} // namespace
 
 WorkerRunManager::WorkerRunManager() {
     G4UImanager* ui_g4 = G4UImanager::GetUIpointer();
@@ -56,7 +52,7 @@ WorkerRunManager::WorkerRunManager() {
 }
 
 WorkerRunManager::~WorkerRunManager() {
-    G4MTRunManager* master_run_manager = G4MTRunManager::GetMasterRunManager();
+    const G4MTRunManager* master_run_manager = G4MTRunManager::GetMasterRunManager();
 
     // Step-6: Terminate worker thread
     if(master_run_manager->GetUserWorkerInitialization() != nullptr) {
@@ -87,7 +83,7 @@ void WorkerRunManager::InitializeGeometry() {
     }
 
     // Step1: Get pointer to the physiWorld (note: needs to get the "super pointer, i.e. the one shared by all threads"
-    G4RunManagerKernel* masterKernel = G4MTRunManager::GetMasterRunManagerKernel();
+    const G4RunManagerKernel* masterKernel = G4MTRunManager::GetMasterRunManagerKernel();
     G4VPhysicalVolume* worldVol = masterKernel->GetCurrentWorld();
     // Step2:, Call a new "WorkerDefineWorldVolume( pointer from 2-, false);
     kernel->WorkerDefineWorldVolume(worldVol, false);
@@ -143,14 +139,14 @@ G4Event* WorkerRunManager::GenerateEvent(G4int /*i_event*/) {
         if(!runIsSeeded) {
             // Seeds are stored in this queue to ensure we can reproduce the results of events
             // each event will reseed the random number generator
-            long const s1 = seedsQueue.front();
+            const long s1 = seedsQueue.front();
             seedsQueue.pop();
-            long const s2 = seedsQueue.front();
+            const long s2 = seedsQueue.front();
             seedsQueue.pop();
 
             // Seed RNG for this run only once
-            long seeds[3] = {s1, s2, 0}; // NOLINT
-            G4Random::setTheSeeds(seeds, -1);
+            std::array<long, 3> seeds{s1, s2, 0};
+            G4Random::setTheSeeds(seeds.data(), -1);
             runIsSeeded = true;
         }
 
@@ -172,7 +168,9 @@ WorkerRunManager* WorkerRunManager::GetNewInstanceForThread() { // NOLINT
     // Initliazie per-thread stream-output
     // The following line is needed before we actually do I/O initialization
     // because the constructor of UI manager resets the I/O destination.
-    G4int const this_id = counter.fetch_add(1);
+    // Counter to give each worker a unique id
+    static std::atomic<int> counter{0};
+    const G4int this_id = counter.fetch_add(1);
     G4Threading::G4SetThreadId(this_id);
     G4UImanager::GetUIpointer()->SetUpForAThread(this_id);
 
@@ -233,7 +231,7 @@ WorkerRunManager* WorkerRunManager::GetNewInstanceForThread() { // NOLINT
 
 void WorkerRunManager::AbortRun(bool softAbort) {
     // This method is valid only for GeomClosed or EventProc state
-    G4ApplicationState const currentState = G4StateManager::GetStateManager()->GetCurrentState();
+    const G4ApplicationState currentState = G4StateManager::GetStateManager()->GetCurrentState();
     if(currentState == G4State_GeomClosed || currentState == G4State_EventProc) {
         runAborted = true;
         if(currentState == G4State_EventProc && !softAbort) {

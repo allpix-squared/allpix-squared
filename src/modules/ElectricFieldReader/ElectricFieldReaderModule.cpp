@@ -29,19 +29,19 @@
 #include "core/config/exceptions.h"
 #include "core/geometry/Detector.hpp"
 #include "core/geometry/DetectorField.hpp"
+#include "core/log/log.h"
 #include "core/messenger/Messenger.hpp"
 #include "core/module/Module.hpp"
 #include "core/utils/enum.h"
-#include "core/utils/log.h"
 #include "core/utils/unit.h"
 #include "tools/field_parser.h"
 
 using namespace allpix;
 
 ElectricFieldReaderModule::ElectricFieldReaderModule(Configuration& config,
-                                                     Messenger* /*unused*/,
+                                                     Messenger* messenger,
                                                      std::shared_ptr<Detector> detector)
-    : Module(config, detector), detector_(std::move(detector)) {
+    : DetectorModule(config, messenger, std::move(detector)) {
     // Enable multithreading of this module if multithreading is enabled
     allow_multithreading();
 
@@ -71,7 +71,7 @@ void ElectricFieldReaderModule::initialize() {
     }
 
     // Set depletion depth to full sensor:
-    auto model = detector_->getModel();
+    auto model = getDetector()->getModel();
     auto depletion_depth = config_.get<double>("depletion_depth", model->getSensorSize().z());
     if(depletion_depth - model->getSensorSize().z() > 1e-9) {
         throw InvalidValueError(config_, "depletion_depth", "depletion depth can not be larger than the sensor thickness");
@@ -109,13 +109,13 @@ void ElectricFieldReaderModule::initialize() {
         }
         LOG(DEBUG) << "Electric field has offset of " << offset << " fractions of the field size";
 
-        detector_->setElectricFieldGrid(field_data.getData(),
-                                        field_data.getDimensions(),
-                                        field_data.getSize(),
-                                        field_mapping,
-                                        field_scale,
-                                        {{offset.x(), offset.y()}},
-                                        thickness_domain);
+        getDetector()->setElectricFieldGrid(field_data.getData(),
+                                            field_data.getDimensions(),
+                                            field_data.getSize(),
+                                            field_mapping,
+                                            field_scale,
+                                            {{offset.x(), offset.y()}},
+                                            thickness_domain);
     } else if(field_model == ElectricField::CONSTANT) {
         LOG(TRACE) << "Adding constant electric field";
         auto field_z = config_.get<double>("bias_voltage") / getDetector()->getModel()->getSensorSize().z();
@@ -123,7 +123,7 @@ void ElectricFieldReaderModule::initialize() {
         FieldFunction<ROOT::Math::XYZVector> function = [field_z](const ROOT::Math::XYZPoint&) {
             return ROOT::Math::XYZVector(0, 0, field_z);
         };
-        detector_->setElectricFieldFunction(std::move(function), thickness_domain, FieldType::CONSTANT);
+        getDetector()->setElectricFieldFunction(std::move(function), thickness_domain, FieldType::CONSTANT);
     } else if(field_model == ElectricField::LINEAR) {
         LOG(TRACE) << "Adding linear electric field";
 
@@ -132,7 +132,7 @@ void ElectricFieldReaderModule::initialize() {
 
         LOG(INFO) << "Setting linear electric field from " << Units::display(config_.get<double>("bias_voltage"), "V")
                   << " bias voltage and " << Units::display(depletion_voltage, "V") << " depletion voltage";
-        detector_->setElectricFieldFunction(
+        getDetector()->setElectricFieldFunction(
             get_linear_field_function(depletion_voltage, thickness_domain), thickness_domain, FieldType::LINEAR);
     } else if(field_model == ElectricField::PARABOLIC) {
         LOG(TRACE) << "Adding parabolic electric field";
@@ -140,12 +140,12 @@ void ElectricFieldReaderModule::initialize() {
                   << Units::display(config_.get<double>("minimum_field"), "V/cm") << " at position "
                   << Units::display(config_.get<double>("minimum_position"), {"um", "mm"}) << " and maximum field "
                   << Units::display(config_.get<double>("maximum_field"), "V/cm") << " at electrode";
-        detector_->setElectricFieldFunction(
+        getDetector()->setElectricFieldFunction(
             get_parabolic_field_function(thickness_domain), thickness_domain, FieldType::CUSTOM1D);
     } else if(field_model == ElectricField::CUSTOM) {
         LOG(TRACE) << "Adding custom electric field";
         auto [field_function, field_type] = get_custom_field_function();
-        detector_->setElectricFieldFunction(field_function, thickness_domain, field_type);
+        getDetector()->setElectricFieldFunction(field_function, thickness_domain, field_type);
     }
 
     // Produce histograms if needed
@@ -173,8 +173,8 @@ ElectricFieldReaderModule::get_linear_field_function(double depletion_voltage, s
     LOG(DEBUG) << "Depleting the sensor from the " << (deplete_from_implants ? "implant side." : "back side.");
     return [bias_voltage, depletion_voltage, direction, eff_thickness, thickness_domain, deplete_from_implants](
                const ROOT::Math::XYZPoint& pos) {
-        double const z_rel = thickness_domain.second - pos.z();
-        double const field_z =
+        const double z_rel = thickness_domain.second - pos.z();
+        const double field_z =
             std::max(0.0,
                      (bias_voltage - depletion_voltage) / eff_thickness +
                          2 * (depletion_voltage / eff_thickness) *
@@ -189,7 +189,7 @@ ElectricFieldReaderModule::get_parabolic_field_function(std::pair<double, double
 
     auto z_min = config_.get<double>("minimum_position");
     auto e_max = config_.get<double>("maximum_field");
-    double const eff_thickness = thickness_domain.second - thickness_domain.first;
+    const double eff_thickness = thickness_domain.second - thickness_domain.first;
 
     if(z_min <= thickness_domain.first || z_min >= thickness_domain.second) {
         throw InvalidValueError(config_,
@@ -205,7 +205,7 @@ ElectricFieldReaderModule::get_parabolic_field_function(std::pair<double, double
     auto c = e_max - a * (thickness_domain.second * thickness_domain.second - eff_thickness * z_min);
 
     return [a, b, c](const ROOT::Math::XYZPoint& pos) {
-        double const field_z = a * pos.z() * pos.z() + b * pos.z() + c;
+        const double field_z = a * pos.z() * pos.z() + b * pos.z() + c;
         return ROOT::Math::XYZVector(0, 0, field_z);
     };
 }
@@ -246,7 +246,8 @@ std::pair<FieldFunction<ROOT::Math::XYZVector>, FieldType> ElectricFieldReaderMo
         auto z = std::make_shared<TFormula>("ez", field_functions.at(2).c_str(), false);
 
         // Check if number of parameters match up
-        if(static_cast<size_t>(x->GetNpar() + y->GetNpar() + z->GetNpar()) != field_parameters.size()) {
+        if(static_cast<size_t>(x->GetNpar()) + static_cast<size_t>(y->GetNpar()) + static_cast<size_t>(z->GetNpar()) !=
+           field_parameters.size()) {
             throw InvalidValueError(
                 config_,
                 "field_parameters",
@@ -258,10 +259,12 @@ std::pair<FieldFunction<ROOT::Math::XYZVector>, FieldType> ElectricFieldReaderMo
             x->SetParameter(n, field_parameters.at(static_cast<size_t>(n)));
         }
         for(auto n = 0; n < y->GetNpar(); ++n) {
-            y->SetParameter(n, field_parameters.at(static_cast<size_t>(n + x->GetNpar())));
+            y->SetParameter(n, field_parameters.at(static_cast<size_t>(n) + static_cast<size_t>(x->GetNpar())));
         }
         for(auto n = 0; n < z->GetNpar(); ++n) {
-            z->SetParameter(n, field_parameters.at(static_cast<size_t>(n + x->GetNpar() + y->GetNpar())));
+            z->SetParameter(n,
+                            field_parameters.at(static_cast<size_t>(n) + static_cast<size_t>(x->GetNpar()) +
+                                                static_cast<size_t>(y->GetNpar())));
         }
 
         LOG(DEBUG) << "Value of custom field at pixel center: "
@@ -273,12 +276,12 @@ std::pair<FieldFunction<ROOT::Math::XYZVector>, FieldType> ElectricFieldReaderMo
                                                  z->Eval(pos.x(), pos.y(), pos.z()));
                 },
                 FieldType::CUSTOM};
-    } else {
-        throw InvalidValueError(config_,
-                                "field_function",
-                                "field function either needs one component (z) or three components (x,y,z) but " +
-                                    std::to_string(field_functions.size()) + " were given");
     }
+
+    throw InvalidValueError(config_,
+                            "field_function",
+                            "field function either needs one component (z) or three components (x,y,z) but " +
+                                std::to_string(field_functions.size()) + " were given");
 }
 
 /**
@@ -326,7 +329,7 @@ void ElectricFieldReaderModule::create_output_plots() {
         throw InvalidValueError(config_, "output_plots_project", "can only project on x, y or z axis");
     }
 
-    auto model = detector_->getModel();
+    auto model = getDetector()->getModel();
 
     // If we need to plot a single pixel, we use size and position of the pixel at the origin
     auto single_pixel = config_.get<bool>("output_plots_single_pixel", true);
@@ -336,8 +339,8 @@ void ElectricFieldReaderModule::create_output_plots() {
              ? ROOT::Math::XYZVector(model->getPixelSize().x(), model->getPixelSize().y(), model->getSensorSize().z())
              : model->getSensorSize());
 
-    double const z_min = center.z() - size.z() / 2.0;
-    double const z_max = center.z() + size.z() / 2.0;
+    const double z_min = center.z() - size.z() / 2.0;
+    const double z_max = center.z() + size.z() / 2.0;
 
     // Determine minimum and maximum index depending on projection axis
     double min1 = NAN;
@@ -388,7 +391,7 @@ void ElectricFieldReaderModule::create_output_plots() {
     }
 
     // Create 2D histograms
-    std::string const histogram_title =
+    const std::string histogram_title =
         "Electric field (magnitude) at " + position_str + ";" + x_axis_title + ";" + y_axis_title + ";field strength (V/cm)";
     auto histogram = CreateHistogram<TH2F>("field_magnitude",
                                            histogram_title.c_str(),
@@ -401,25 +404,25 @@ void ElectricFieldReaderModule::create_output_plots() {
     histogram->SetMinimum(-0.01);
     histogram->SetOption("colz");
 
-    std::string const histogram_x_title =
+    const std::string histogram_x_title =
         "Electric field (x-component) at " + position_str + ";" + x_axis_title + ";" + y_axis_title + ";field (V/cm)";
     auto histogram_x = CreateHistogram<TH2F>(
         "field_x", histogram_x_title.c_str(), static_cast<int>(steps), min1, max1, static_cast<int>(steps), min2, max2);
     histogram_x->SetOption("colz");
 
-    std::string const histogram_y_title =
+    const std::string histogram_y_title =
         "Electric field (y-component) at " + position_str + ";" + x_axis_title + ";" + y_axis_title + ";field (V/cm)";
     auto histogram_y = CreateHistogram<TH2F>(
         "field_y", histogram_y_title.c_str(), static_cast<int>(steps), min1, max1, static_cast<int>(steps), min2, max2);
     histogram_y->SetOption("colz");
 
-    std::string const histogram_z_title =
+    const std::string histogram_z_title =
         "Electric field (z-component) at " + position_str + ";" + x_axis_title + ";" + y_axis_title + ";field (V/cm)";
     auto histogram_z = CreateHistogram<TH2F>(
         "field_z", histogram_z_title.c_str(), static_cast<int>(steps), min1, max1, static_cast<int>(steps), min2, max2);
     histogram_z->SetOption("colz");
 
-    std::string const histogram_lateral_title =
+    const std::string histogram_lateral_title =
         "Electric field (lateral) at " + position_str + ";" + x_axis_title + ";" + y_axis_title + ";field (V/cm)";
     auto histogram_lateral = CreateHistogram<TH2F>("field_lateral",
                                                    histogram_lateral_title.c_str(),
@@ -440,22 +443,18 @@ void ElectricFieldReaderModule::create_output_plots() {
     for(size_t j = 0; j < steps; ++j) {
         if(project == 'x') {
             y = center.y() - size.y() / 2.0 + ((static_cast<double>(j) + 0.5) / static_cast<double>(steps)) * size.y();
-        } else if(project == 'y') {
-            x = center.x() - size.x() / 2.0 + ((static_cast<double>(j) + 0.5) / static_cast<double>(steps)) * size.x();
         } else {
             x = center.x() - size.x() / 2.0 + ((static_cast<double>(j) + 0.5) / static_cast<double>(steps)) * size.x();
         }
         for(size_t k = 0; k < steps; ++k) {
-            if(project == 'x') {
-                z = z_min + ((static_cast<double>(k) + 0.5) / static_cast<double>(steps)) * size.z();
-            } else if(project == 'y') {
-                z = z_min + ((static_cast<double>(k) + 0.5) / static_cast<double>(steps)) * size.z();
-            } else {
+            if(project == 'z') {
                 y = center.y() - size.y() / 2.0 + ((static_cast<double>(k) + 0.5) / static_cast<double>(steps)) * size.y();
+            } else {
+                z = z_min + ((static_cast<double>(k) + 0.5) / static_cast<double>(steps)) * size.z();
             }
 
             // Get field strength from detector - directly convert to double to fill root histograms
-            auto field = detector_->getElectricField(ROOT::Math::XYZPoint(x, y, z));
+            auto field = getDetector()->getElectricField(ROOT::Math::XYZPoint(x, y, z));
             auto field_strength = static_cast<double>(Units::convert(std::sqrt(field.Mag2()), "V/cm"));
             auto field_x_strength = static_cast<double>(Units::convert(field.x(), "V/cm"));
             auto field_y_strength = static_cast<double>(Units::convert(field.y(), "V/cm"));

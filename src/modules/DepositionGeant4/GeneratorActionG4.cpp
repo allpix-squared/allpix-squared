@@ -38,8 +38,8 @@
 #include <Randomize.hh>
 
 #include "core/config/exceptions.h"
+#include "core/log/log.h"
 #include "core/module/exceptions.h"
-#include "core/utils/log.h"
 #include "tools/ROOT.h"
 #include "tools/geant4/geant4.h"
 
@@ -60,7 +60,7 @@ static void parse_macro_file_and_prepare_commands(const std::string& file_name, 
                 throw ModuleError(
                     "The number of particles must be defined in the main configuration file, not in the macro.");
             }
-            if(line.rfind("/gps/", 0) == 0 || line.rfind("/process/", 0) == 0) {
+            if(line.starts_with("/gps/") || line.starts_with("/process/")) {
                 cmd_list.push_back(line);
             } else if(line.at(0) == '#') {
                 LOG(DEBUG) << "Filtering Geant4 macro comment: " << line;
@@ -94,6 +94,7 @@ static void apply_GPS_UI_commands_from_file(const std::string& file_name) {
 }
 
 // Define radioactive isotopes:
+// NOLINTNEXTLINE(bugprone-throwing-static-initialization,cert-err58-cpp)
 std::map<std::string, std::tuple<int, int, int, double>> GeneratorActionG4::isotopes_ = {
     {"fe55", std::make_tuple(26, 55, 0, 0.)},
     {"am241", std::make_tuple(95, 241, 0, 0.)},
@@ -132,7 +133,7 @@ GeneratorActionG4::GeneratorActionG4(const Configuration& config)
             if(fabs(direction.mag() - 1.0) > std::numeric_limits<double>::epsilon()) {
                 LOG(WARNING) << "Momentum direction is not a unit vector: magnitude is ignored";
             }
-            auto min_element = std::min(std::abs(direction.x()), std::min(std::abs(direction.y()), std::abs(direction.z())));
+            auto min_element = std::min({std::abs(direction.x()), std::abs(direction.y()), std::abs(direction.z())});
             G4ThreeVector angref1;
             if(min_element == std::abs(direction.x())) {
                 angref1 = direction.cross({1, 0, 0});
@@ -141,7 +142,7 @@ GeneratorActionG4::GeneratorActionG4(const Configuration& config)
             } else if(min_element == std::abs((direction.z()))) {
                 angref1 = direction.cross({0, 0, 1});
             }
-            G4ThreeVector const angref2 = angref1.cross(direction);
+            const G4ThreeVector angref2 = angref1.cross(direction);
 
             // Set position parameters
             single_source->GetPosDist()->SetPosDisType("Beam");
@@ -271,7 +272,7 @@ GeneratorActionG4::GeneratorActionG4(const Configuration& config)
             if(particle == nullptr) {
                 throw InvalidValueError(config_, "particle_code", "particle code does not exist.");
             }
-        } else if(isotopes_.find(particle_type_) != isotopes_.end() || particle_type_.substr(0, 3) == "ion") {
+        } else if(isotopes_.contains(particle_type_) || particle_type_.starts_with("ion")) {
             // In the case we are using a multithreaded version of Geant4, Ion tables may not be ready to use now
             // so we do use them later
             initialize_ion_as_particle_ = true;
@@ -310,7 +311,7 @@ void GeneratorActionG4::GeneratePrimaries(G4Event* event) {
         auto* single_source = particle_source_->GetCurrentSource();
         G4ParticleDefinition* particle = nullptr;
 
-        if(isotopes_.find(particle_type_) != isotopes_.end()) {
+        if(isotopes_.contains(particle_type_)) {
             auto isotope = isotopes_[particle_type_];
             // Set radioactive isotope:
             particle = G4IonTable::GetIonTable()->GetIon(std::get<0>(isotope), std::get<1>(isotope), std::get<3>(isotope));
@@ -325,7 +326,7 @@ void GeneratorActionG4::GeneratePrimaries(G4Event* event) {
                 LOG_ONCE(WARNING)
                     << "A radioactive isotope is used as particle source, but the source energy is not set to zero.";
             }
-        } else if(particle_type_.substr(0, 3) == "ion") {
+        } else if(particle_type_.starts_with("ion")) {
             // Parse particle type as ion with components /Z/A/Q/E/D
             std::smatch ion;
             if(std::regex_match(particle_type_,
@@ -345,7 +346,7 @@ void GeneratorActionG4::GeneratePrimaries(G4Event* event) {
                 particle = G4IonTable::GetIonTable()->GetIon(
                     allpix::from_string<int>(ion[1]), allpix::from_string<int>(ion[2]), allpix::from_string<double>(ion[4]));
                 single_source->SetParticleCharge(allpix::from_string<int>(ion[3]));
-                LOG(WARNING) << "Using \"ion/Z/A/Q/E\" is deprecated and superseded by \"ion/Z/A/Q/E/D\".";
+                LOG(WARNING) << R"(Using "ion/Z/A/Q/E" is deprecated and superseded by "ion/Z/A/Q/E/D".)";
             } else {
                 throw InvalidValueError(config_, "particle_type", "cannot parse parameters for ion.");
             }
@@ -369,7 +370,7 @@ void GeneratorActionG4::GeneratePrimaries(G4Event* event) {
     // Set the time of the particle source within the time window
     if(time_window_ > 0) {
         auto* single_source = particle_source_->GetCurrentSource();
-        double const event_time = time_ + G4UniformRand() * time_window_;
+        const double event_time = time_ + G4UniformRand() * time_window_;
         single_source->SetParticleTime(event_time);
     }
 

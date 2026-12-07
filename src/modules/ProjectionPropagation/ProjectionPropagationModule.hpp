@@ -41,7 +41,7 @@ namespace allpix {
      * Diffusion is added by approximating the drift time and drawing a random number from a 2D gaussian distribution of the
      * calculated width.
      */
-    class ProjectionPropagationModule : public Module {
+    class ProjectionPropagationModule : public DetectorModule {
     public:
         /**
          * @brief Constructor for this detector-specific module
@@ -58,8 +58,9 @@ namespace allpix {
 
         /**
          * @brief Projection of the electrons to the surface
+         * @param event Pointer to the event the module is running
          */
-        void run(Event*) override;
+        void run(Event* event) override;
 
         /**
          * @brief Write plots if needed
@@ -67,9 +68,7 @@ namespace allpix {
         void finalize() override;
 
     private:
-        Messenger* messenger_;
-        std::shared_ptr<const Detector> detector_;
-        std::shared_ptr<DetectorModel> model_;
+        std::shared_ptr<const DetectorModel> model_;
 
         // Config parameters
         bool output_plots_{}, output_linegraphs_{};
@@ -84,15 +83,15 @@ namespace allpix {
         double top_z_;
 
         // Precalculated values for electron and hole critical fields
-        double hole_Ec_;
-        double electron_Ec_;
+        double hole_ec_;
+        double electron_ec_;
 
         // Models for electron and hole mobility and lifetime
         std::unique_ptr<JacoboniCanali> mobility_;
         Recombination recombination_;
 
         // Precalculated value for Boltzmann constant:
-        double boltzmann_kT_;
+        double boltzmann_kt_;
 
         // Statistical information
         std::atomic<unsigned int> total_deposits_, deposits_exceeding_max_groups_;

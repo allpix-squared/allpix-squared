@@ -17,7 +17,6 @@
 #include <cstring>
 #include <memory>
 #include <set>
-#include <stdlib.h>
 #include <string>
 #include <thread>
 #include <vector>
@@ -40,20 +39,21 @@
 
 #include "core/config/exceptions.h"
 #include "core/geometry/GeometryManager.hpp"
+#include "core/log/log.h"
 #include "core/messenger/Messenger.hpp"
 #include "core/module/Event.hpp"
 #include "core/module/Module.hpp"
 #include "core/module/exceptions.h"
-#include "core/utils/log.h"
+#include "core/utils/env.h"
 #include "core/utils/unit.h"
 #include "tools/geant4/G4LoggingDestination.hpp"
 
 using namespace allpix;
 
 VisualizationGeant4Module::VisualizationGeant4Module(Configuration& config,
-                                                     Messenger* /*unused*/,
+                                                     Messenger* messenger,
                                                      GeometryManager* geo_manager)
-    : Module(config), geo_manager_(geo_manager) {
+    : UniqueModule(config, messenger, geo_manager) {
     // Interpret transparency parameter as opacity for backwards-compatibility
     config_.setAlias("opacity", "transparency", true);
 
@@ -84,13 +84,13 @@ VisualizationGeant4Module::~VisualizationGeant4Module() {
     if(!has_run_ && vis_manager_g4_ != nullptr && vis_manager_g4_->GetCurrentViewer() != nullptr && driver == "VRML2FILE") {
         LOG(TRACE) << "Invoking VRML workaround to prevent visualization under error conditions";
 
-        auto* str = getenv("G4VRMLFILE_VIEWER");
-        if(str != nullptr) {
-            setenv("G4VRMLFILE_VIEWER", "NONE", 1);
+        auto str = getenv("G4VRMLFILE_VIEWER");
+        if(str.has_value()) {
+            setenv("G4VRMLFILE_VIEWER", "NONE", 1); // NOLINT(concurrency-mt-unsafe)
         }
         vis_manager_g4_->GetCurrentViewer()->ShowView();
-        if(str != nullptr) {
-            setenv("G4VRMLFILE_VIEWER", str, 1);
+        if(str.has_value()) {
+            setenv("G4VRMLFILE_VIEWER", str.value_or("").c_str(), 1); // NOLINT(concurrency-mt-unsafe)
         }
     }
 }
@@ -98,7 +98,7 @@ VisualizationGeant4Module::~VisualizationGeant4Module() {
 void VisualizationGeant4Module::initialize() {
 
     // Check if we have a running G4 manager
-    G4RunManager* run_manager_g4 = G4RunManager::GetRunManager();
+    const auto* run_manager_g4 = G4RunManager::GetRunManager();
     if(run_manager_g4 == nullptr) {
         throw ModuleError("Cannot visualize using Geant4 without a Geant4 geometry builder");
     }
@@ -134,12 +134,12 @@ void VisualizationGeant4Module::initialize() {
     UI->ApplyCommand("/vis/scene/create");
 
     // Initialize the driver and checking it actually exists
-    int const check_driver = UI->ApplyCommand("/vis/sceneHandler/create " + config_.get<std::string>("driver"));
+    const int check_driver = UI->ApplyCommand("/vis/sceneHandler/create " + config_.get<std::string>("driver"));
     if(check_driver != 0) {
         std::set<G4String> candidates;
         for(auto* system : vis_manager_g4_->GetAvailableGraphicsSystems()) {
             for(const auto& nickname : system->GetNicknames()) {
-                if(nickname.find("FALLBACK") == std::string::npos) {
+                if(G4StrUtil::contains(nickname, "FALLBACK")) {
                     candidates.insert(nickname);
                 }
             }
@@ -293,7 +293,7 @@ void VisualizationGeant4Module::set_visualization_settings() {
     auto viewpoint_angles =
         config_.getArray<double>("viewpoint_thetaphi", {Units::get<double>(-70, "deg"), Units::get<double>(20, "deg")});
     if(viewpoint_angles.size() != 2) {
-        LOG(FATAL)
+        LOG(ERROR)
             << "Parameter viewpoint_thetaphi VisualizationGeant4Module is not valid. Must be two angles (theta, phi).";
         throw InvalidValueError(config_, "viewpoint_thetaphi", "invalid number of parameters given, must be two");
     }
@@ -382,10 +382,10 @@ void VisualizationGeant4Module::set_visualization_attributes() {
     }
 
     // Apply the visualization attributes to all elements that exist
-    for(const auto& name : geo_manager_->getExternalObjectNames()) {
+    for(const auto& name : getGeometryManager()->getExternalObjectNames()) {
 
         auto set_vis_attribute = [this, name](const std::string& volume, const G4VisAttributes& attr) {
-            auto log = geo_manager_->getExternalObject<G4LogicalVolume>(name, volume);
+            auto log = getGeometryManager()->getExternalObject<G4LogicalVolume>(name, volume);
             // Only set attributes if object exists and it does not yet have attributes:
             if(log != nullptr && log->GetVisAttributes() == nullptr) {
                 log->SetVisAttributes(attr);
@@ -401,7 +401,7 @@ void VisualizationGeant4Module::set_visualization_attributes() {
         set_vis_attribute("passive_material_log", PassiveMaterialVisAtt);
 
         auto supports_log =
-            geo_manager_->getExternalObject<std::vector<std::shared_ptr<G4LogicalVolume>>>(name, "supports_log");
+            getGeometryManager()->getExternalObject<std::vector<std::shared_ptr<G4LogicalVolume>>>(name, "supports_log");
         if(supports_log != nullptr) {
             for(auto& support_log : *supports_log) {
                 support_log->SetVisAttributes(supportVisAtt);
@@ -418,8 +418,8 @@ void VisualizationGeant4Module::run(Event* /*event*/) {
     }
 }
 
-static bool has_gui = false;
-static void (*prev_handler)(int) = nullptr;
+static bool has_gui = false;                // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static void (*prev_handler)(int) = nullptr; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 /**
  * @brief Override interrupt handling to close the Qt application in GUI mode
  */
@@ -432,18 +432,19 @@ static void interrupt_handler(int signal) {
     }
 #endif
 
-    std::signal(SIGINT, prev_handler);
-    std::raise(signal);
+    std::signal(SIGINT, prev_handler); // NOLINT(cert-err33-c)
+    std::raise(signal);                // NOLINT(cert-err33-c)
 }
 
 void VisualizationGeant4Module::add_visualization_volumes() {
     // Only place the pixel matrix for the visualization if we have no simple view
     if(!config_.get<bool>("simple_view")) {
         // Loop through detectors
-        for(auto& detector : geo_manager_->getDetectors()) {
-            auto sensor_log = geo_manager_->getExternalObject<G4LogicalVolume>(detector->getName(), "sensor_log");
-            auto pixel_log = geo_manager_->getExternalObject<G4LogicalVolume>(detector->getName(), "pixel_log");
-            auto pixel_param = geo_manager_->getExternalObject<G4VPVParameterisation>(detector->getName(), "pixel_param");
+        for(auto& detector : getGeometryManager()->getDetectors()) {
+            auto sensor_log = getGeometryManager()->getExternalObject<G4LogicalVolume>(detector->getName(), "sensor_log");
+            auto pixel_log = getGeometryManager()->getExternalObject<G4LogicalVolume>(detector->getName(), "pixel_log");
+            auto pixel_param =
+                getGeometryManager()->getExternalObject<G4VPVParameterisation>(detector->getName(), "pixel_param");
 
             // Continue if a required external object is missing
             if(sensor_log == nullptr || pixel_log == nullptr || pixel_param == nullptr) {
@@ -451,7 +452,7 @@ void VisualizationGeant4Module::add_visualization_volumes() {
             }
 
             // Place the pixels if all objects are available
-            std::shared_ptr<G4PVParameterised> const pixel_param_phys = std::make_shared<G4PVParameterised>(
+            const std::shared_ptr<G4PVParameterised> pixel_param_phys = std::make_shared<G4PVParameterised>(
                 "pixel_" + detector->getName() + "_param",
                 pixel_log.get(),
                 sensor_log.get(),
@@ -459,7 +460,7 @@ void VisualizationGeant4Module::add_visualization_volumes() {
                 detector->getModel()->getNPixels().x() * detector->getModel()->getNPixels().y(),
                 pixel_param.get(),
                 false);
-            geo_manager_->setExternalObject(detector->getName(), "pixel_param_phys", pixel_param_phys);
+            getGeometryManager()->setExternalObject(detector->getName(), "pixel_param_phys", pixel_param_phys);
         }
     }
 }

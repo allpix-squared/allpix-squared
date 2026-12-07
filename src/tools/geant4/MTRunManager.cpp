@@ -18,8 +18,8 @@
 #include <G4StateManager.hh>
 #include <G4UImanager.hh>
 
+#include "core/log/log.h"
 #include "core/utils/enum.h"
-#include "core/utils/log.h"
 #include "tools/geant4/G4ExceptionHandler.hpp"
 #include "tools/geant4/G4LoggingDestination.hpp"
 #include "tools/geant4/WorkerRunManager.hpp"
@@ -57,7 +57,7 @@ void MTRunManager::Initialize() {
 
     G4MTRunManager::Initialize();
 
-    G4bool const cond = ConfirmBeamOnCondition();
+    const G4bool cond = ConfirmBeamOnCondition();
     if(cond) {
         G4MTRunManager::ConstructScoringWorlds();
         G4MTRunManager::RunInitialization();

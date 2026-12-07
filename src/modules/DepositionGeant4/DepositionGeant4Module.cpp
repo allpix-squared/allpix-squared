@@ -60,18 +60,16 @@
 #include "core/config/exceptions.h"
 #include "core/geometry/DetectorModel.hpp"
 #include "core/geometry/GeometryManager.hpp"
+#include "core/log/log.h"
 #include "core/messenger/Messenger.hpp"
 #include "core/module/Module.hpp"
 #include "core/module/exceptions.h"
 #include "core/utils/enum.h"
-#include "core/utils/log.h"
 #include "core/utils/text.h"
 #include "core/utils/unit.h"
 #include "physics/MaterialProperties.hpp"
 #include "tools/ROOT.h"
 #include "tools/geant4/MTRunManager.hpp"
-
-#define G4_NUM_SEEDS 10
 
 using namespace allpix;
 
@@ -82,11 +80,9 @@ thread_local std::vector<SensitiveDetectorActionG4*> DepositionGeant4Module::sen
  * Includes the particle source point to the geometry using \ref GeometryManager::addPoint.
  */
 DepositionGeant4Module::DepositionGeant4Module(Configuration& config, Messenger* messenger, GeometryManager* geo_manager)
-    : SequentialModule(config), messenger_(messenger), geo_manager_(geo_manager) {
+    : UniqueModule(config, messenger, geo_manager) {
     // Enable multithreading of this module if multithreading is enabled
     allow_multithreading();
-    // Waive any sequence requirement: base module not sequential, but derived modules might be
-    waive_sequence_requirement();
 
     // Set default physics list
     config_.setDefault("physics_list", "FTFP_BERT_LIV");
@@ -117,7 +113,7 @@ DepositionGeant4Module::DepositionGeant4Module(Configuration& config, Messenger*
         std::ifstream file(config.getPath("file_name", true));
         std::string line;
         while(std::getline(file, line)) {
-            if(line.starts_with("/gps/position") || line.rfind("/gps/pos/centre") == 0) {
+            if(line.starts_with("/gps/position") || line.starts_with("/gps/pos/centre")) {
                 LOG(TRACE) << "Macro contains source position: \"" << line << "\"";
                 std::stringstream sstr(line);
                 std::string command;
@@ -126,16 +122,16 @@ DepositionGeant4Module::DepositionGeant4Module(Configuration& config, Messenger*
                 double pos_y = NAN;
                 double pos_z = NAN;
                 sstr >> command >> pos_x >> pos_y >> pos_z >> units;
-                ROOT::Math::XYZPoint const source_position(
+                const ROOT::Math::XYZPoint source_position(
                     Units::get(pos_x, units), Units::get(pos_y, units), Units::get(pos_z, units));
                 LOG(DEBUG) << "Found source positioned at " << Units::display(source_position, {"mm", "cm"});
-                geo_manager_->addPoint(source_position);
+                getGeometryManager()->addPoint(source_position);
             }
         }
     }
 
     // Add the particle source position to the geometry
-    geo_manager_->addPoint(config_.get<ROOT::Math::XYZPoint>("source_position", ROOT::Math::XYZPoint()));
+    getGeometryManager()->addPoint(config_.get<ROOT::Math::XYZPoint>("source_position", ROOT::Math::XYZPoint()));
 }
 
 /**
@@ -170,9 +166,10 @@ void DepositionGeant4Module::initialize() {
             throw InvalidValueError(config_, "pai_model", "model has to be either 'pai' or 'paiphoton'");
         }
 
-        for(auto& detector : geo_manager_->getDetectors()) {
+        for(auto& detector : getGeometryManager()->getDetectors()) {
             // Get logical volume
-            auto logical_volume = geo_manager_->getExternalObject<G4LogicalVolume>(detector->getName(), "sensor_log");
+            auto logical_volume =
+                getGeometryManager()->getExternalObject<G4LogicalVolume>(detector->getName(), "sensor_log");
             if(logical_volume == nullptr) {
                 throw ModuleError("Detector " + detector->getName() + " has no sensitive device (broken Geant4 geometry)");
             }
@@ -217,6 +214,7 @@ void DepositionGeant4Module::initialize() {
             modularPhysicsList->RegisterPhysics(new G4StepLimiterPhysics());
 
             // Register radioactive decay physics lists unless the list already has it registered:
+            // NOLINTNEXTLINE(readability-container-contains)
             if(physics_list_up.find("HP") == std::string::npos && physics_list.find("Shielding") == std::string::npos) {
                 LOG(DEBUG) << "Registering Geant4 radioactive decay physics list";
                 modularPhysicsList->RegisterPhysics(new G4RadioactiveDecayPhysics());
@@ -231,16 +229,16 @@ void DepositionGeant4Module::initialize() {
         }
     } catch(ModuleError&) {
         std::string message = "specified physics list does not exists";
-        std::vector<G4String> const base_lists = physListFactory.AvailablePhysLists();
+        const std::vector<G4String>& base_lists = physListFactory.AvailablePhysLists();
         message += "\nAvailable base lists are: ";
-        for(auto& base_list : base_lists) {
+        for(const auto& base_list : base_lists) {
             message += base_list;
             message += ", ";
         }
         message = message.substr(0, message.size() - 2);
         message += "\nwith optional suffixes for electromagnetic lists: ";
-        std::vector<G4String> const em_lists = physListFactory.AvailablePhysListsEM();
-        for(auto& em_list : em_lists) {
+        const std::vector<G4String>& em_lists = physListFactory.AvailablePhysListsEM();
+        for(const auto& em_list : em_lists) {
             if(em_list.empty()) {
                 continue;
             }
@@ -267,9 +265,10 @@ void DepositionGeant4Module::initialize() {
         // Create target region
         auto* region = new G4Region("Target");
 
-        for(auto& detector : geo_manager_->getDetectors()) {
+        for(auto& detector : getGeometryManager()->getDetectors()) {
             // Get the logical volume
-            auto logical_volume = geo_manager_->getExternalObject<G4LogicalVolume>(detector->getName(), "sensor_log");
+            auto logical_volume =
+                getGeometryManager()->getExternalObject<G4LogicalVolume>(detector->getName(), "sensor_log");
             if(logical_volume == nullptr) {
                 throw ModuleError("Detector " + detector->getName() + " has no sensitive device (broken Geant4 geometry)");
             }
@@ -288,7 +287,7 @@ void DepositionGeant4Module::initialize() {
     // If one of the sensors is carbon-based, switch on the NRESP71 model
     // See https://geant4-forum.web.cern.ch/t/i-can-not-simulated-c12-n-be9-reaction/6112/11 for details
     if(G4ParticleHPManager::GetInstance() != nullptr) {
-        for(auto& detector : geo_manager_->getDetectors()) {
+        for(auto& detector : getGeometryManager()->getDetectors()) {
             const auto material = detector->getModel()->getSensorMaterial();
             if(material == SensorMaterial::DIAMOND || material == SensorMaterial::SILICON_CARBIDE) {
                 LOG(INFO) << "Found detector with " << enum_name(material) << " sensor, enabling NRESP71 model";
@@ -312,9 +311,9 @@ void DepositionGeant4Module::initialize() {
         // Define the production cut as one fifth of the minimum size (thickness, pitch) among the detectors
         double min_size = std::numeric_limits<double>::max();
         std::string min_detector;
-        for(auto& detector : geo_manager_->getDetectors()) {
+        for(auto& detector : getGeometryManager()->getDetectors()) {
             auto model = detector->getModel();
-            double const prev_min_size = min_size;
+            const double prev_min_size = min_size;
             min_size =
                 std::min({min_size, model->getPixelSize().x(), model->getPixelSize().y(), model->getSensorSize().z()});
             if(min_size != prev_min_size) {
@@ -336,9 +335,9 @@ void DepositionGeant4Module::initialize() {
         // Find minimum ionization energy from used detectors
         min_charge_creation_energy = std::numeric_limits<double>::max();
         std::string min_detector;
-        for(auto& detector : geo_manager_->getDetectors()) {
-            double const this_min_charge_creation_energy =
-                allpix::ionization_energies[detector->getModel()->getSensorMaterial()];
+        for(auto& detector : getGeometryManager()->getDetectors()) {
+            const double this_min_charge_creation_energy =
+                allpix::ionization_energies.at(detector->getModel()->getSensorMaterial());
             if(this_min_charge_creation_energy < min_charge_creation_energy) {
                 min_charge_creation_energy = this_min_charge_creation_energy;
                 min_detector = detector->getName();
@@ -350,7 +349,7 @@ void DepositionGeant4Module::initialize() {
     user_limits_world_->SetUserMinEkine(min_charge_creation_energy);
 
     // Set user limits on world volume:
-    auto world_log_volume = geo_manager_->getExternalObject<G4LogicalVolume>("", "world_log");
+    auto world_log_volume = getGeometryManager()->getExternalObject<G4LogicalVolume>("", "world_log");
     if(world_log_volume != nullptr) {
         // Quickly estimate longest distance in world and limit max track length
         auto* world_box = dynamic_cast<G4Box*>(world_log_volume->GetSolid());
@@ -395,15 +394,15 @@ void DepositionGeant4Module::initialize() {
 
     // If requested, prepare output plots
     if(output_plots_) {
-        for(auto& detector : geo_manager_->getDetectors()) {
+        for(auto& detector : getGeometryManager()->getDetectors()) {
             LOG(TRACE) << "Creating output plots for detector " << detector->getName();
 
             // Plot axis are in kilo electrons - convert from framework units!
-            int const maximum_charge = static_cast<int>(Units::convert(config_.get<int>("output_plots_scale"), "ke"));
-            double const maximum_energy =
+            const int maximum_charge = static_cast<int>(Units::convert(config_.get<int>("output_plots_scale"), "ke"));
+            const double maximum_energy =
                 std::ceil(static_cast<double>(maximum_charge / 2. * Units::convert(min_charge_creation_energy, "eV")) / 10) *
                 10;
-            int const nbins = 5 * maximum_charge;
+            const int nbins = 5 * maximum_charge;
 
             // Get detector model size
             auto sensor_size = detector->getModel()->getSensorSize();
@@ -489,10 +488,10 @@ void DepositionGeant4Module::run(Event* event) {
 
             // Fill output plots if requested:
             if(output_plots_) {
-                double const charge = static_cast<double>(Units::convert(sensor->getDepositedCharge(), "ke"));
+                const double charge = static_cast<double>(Units::convert(sensor->getDepositedCharge(), "ke"));
                 charge_per_event_[sensor->getName()]->Fill(charge);
 
-                double const deposited_energy = static_cast<double>(Units::convert(sensor->getDepositedEnergy(), "keV"));
+                const double deposited_energy = static_cast<double>(Units::convert(sensor->getDepositedEnergy(), "keV"));
                 energy_per_event_[sensor->getName()]->Fill(deposited_energy);
 
                 for(const auto& track_position : sensor->getTrackIncidentPositions()) {
@@ -516,7 +515,7 @@ void DepositionGeant4Module::run(Event* event) {
 void DepositionGeant4Module::finalize() {
     // Print summary or warns if module did not output any charges
     if(number_of_sensors_ > 0 && total_charges_ > 0 && last_event_num_ > 0) {
-        size_t const average_charge = total_charges_ / number_of_sensors_ / last_event_num_;
+        const size_t average_charge = total_charges_ / number_of_sensors_ / last_event_num_;
         LOG(INFO) << "Deposited total of " << total_charges_ << " charges in " << number_of_sensors_
                   << " sensor(s) (average of " << average_charge << " per sensor for every event)";
     } else {
@@ -533,22 +532,22 @@ void DepositionGeant4Module::finalizeThread() {
 }
 
 void DepositionGeant4Module::construct_sensitive_detectors_and_fields() {
-    if(geo_manager_->hasMagneticField()) {
-        auto* magneticField = new MagneticField(geo_manager_);
+    if(getGeometryManager()->hasMagneticField()) {
+        auto* magneticField = new MagneticField(getGeometryManager()); // NOLINT(cppcoreguidelines-owning-memory)
         auto* globalFieldMgr = G4TransportationManager::GetTransportationManager()->GetFieldManager();
         globalFieldMgr->SetDetectorField(magneticField);
         globalFieldMgr->CreateChordFinder(magneticField);
     }
 
     // Loop through all detectors and set the sensitive detector action that handles the particle passage
-    for(auto& detector : geo_manager_->getDetectors()) {
+    for(auto& detector : getGeometryManager()->getDetectors()) {
         // Get ionization energy and Fano factor
         auto model = detector->getModel();
         auto charge_creation_energy =
             (config_.has("charge_creation_energy") ? config_.get<double>("charge_creation_energy")
-                                                   : allpix::ionization_energies[model->getSensorMaterial()]);
+                                                   : allpix::ionization_energies.at(model->getSensorMaterial()));
         auto fano_factor = (config_.has("fano_factor") ? config_.get<double>("fano_factor")
-                                                       : allpix::fano_factors[model->getSensorMaterial()]);
+                                                       : allpix::fano_factors.at(model->getSensorMaterial()));
         LOG(DEBUG) << "Detector " << detector->getName() << " uses charge creation energy "
                    << Units::display(charge_creation_energy, "eV") << " and Fano factor " << fano_factor;
 
@@ -558,7 +557,7 @@ void DepositionGeant4Module::construct_sensitive_detectors_and_fields() {
         // Get model of the sensitive device
         auto* sensitive_detector_action = new SensitiveDetectorActionG4(
             detector, track_info_manager_.get(), charge_creation_energy, fano_factor, cutoff_time);
-        auto logical_volume = geo_manager_->getExternalObject<G4LogicalVolume>(detector->getName(), "sensor_log");
+        auto logical_volume = getGeometryManager()->getExternalObject<G4LogicalVolume>(detector->getName(), "sensor_log");
         if(logical_volume == nullptr) {
             throw ModuleError("Detector " + detector->getName() + " has no sensitive device (broken Geant4 geometry)");
         }
@@ -578,7 +577,7 @@ void DepositionGeant4Module::construct_sensitive_detectors_and_fields() {
         } else if(config_.get<bool>("deposit_in_backside_implants")) {
             regex = "implant_log_backside_.*";
         }
-        for(const auto& implant : geo_manager_->getExternalObjects<G4LogicalVolume>(detector->getName(), regex)) {
+        for(const auto& implant : getGeometryManager()->getExternalObjects<G4LogicalVolume>(detector->getName(), regex)) {
             implant->SetUserLimits(user_limits_.get());
             implant->SetSensitiveDetector(sensitive_detector_action);
         }
@@ -604,7 +603,7 @@ MagneticField::MagneticField(GeometryManager* geometry_manager) : geometry_manag
 
 void MagneticField::GetFieldValue(const double Point[4], double* Bfield) const { // NOLINT
     const auto point = ROOT::Math::XYZPoint(Point[0], Point[1], Point[2]);
-    ROOT::Math::XYZVector const bfield_vector = geometry_manager_->getMagneticField(point);
+    const ROOT::Math::XYZVector bfield_vector = geometry_manager_->getMagneticField(point);
     Bfield[0] = bfield_vector.x();
     Bfield[1] = bfield_vector.y();
     Bfield[2] = bfield_vector.z();

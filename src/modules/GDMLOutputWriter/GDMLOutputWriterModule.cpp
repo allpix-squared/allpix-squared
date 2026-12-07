@@ -24,15 +24,15 @@
 
 using namespace allpix;
 
-GDMLOutputWriterModule::GDMLOutputWriterModule(Configuration& config, Messenger* /*unused*/, GeometryManager* /*unused*/)
-    : Module(config) {
+GDMLOutputWriterModule::GDMLOutputWriterModule(Configuration& config, Messenger* messenger, GeometryManager* geo_manager)
+    : UniqueModule(config, messenger, geo_manager) {
     // Enable multithreading of this module if multithreading is enabled
     allow_multithreading();
 }
 
 void GDMLOutputWriterModule::initialize() {
 
-    std::string const GDML_output_file =
+    const std::string GDML_output_file =
         createOutputFile(config_.get<std::string>("file_name", "Output"), "gdml", false, true);
 
     G4GDMLParser parser;

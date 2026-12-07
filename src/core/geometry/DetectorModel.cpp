@@ -36,7 +36,7 @@
 #include "core/geometry/RadialStripDetectorModel.hpp"
 #include "core/geometry/StaggeredPixelDetectorModel.hpp"
 #include "core/geometry/SupportLayer.hpp"
-#include "core/utils/log.h"
+#include "core/log/log.h"
 #include "tools/liang_barsky.h"
 
 using namespace allpix;
@@ -62,7 +62,7 @@ std::shared_ptr<DetectorModel> DetectorModel::factory(std::string name, const Co
 
     // Assembly type
     if(!config.has("type")) {
-        LOG(FATAL) << "Model " << name << pathinfo << " does not provide a type parameter";
+        LOG(ERROR) << "Model " << name << pathinfo << " does not provide a type parameter";
     }
     auto type = config.get<std::string>("type");
 
@@ -72,7 +72,7 @@ std::shared_ptr<DetectorModel> DetectorModel::factory(std::string name, const Co
     } else if(type == "monolithic") {
         assembly = std::make_shared<MonolithicAssembly>(config);
     } else {
-        LOG(FATAL) << "Model " << name << pathinfo << " type parameter is not valid";
+        LOG(ERROR) << "Model " << name << pathinfo << " type parameter is not valid";
         throw InvalidValueError(config, "type", "model type is not supported");
     }
 
@@ -87,7 +87,7 @@ std::shared_ptr<DetectorModel> DetectorModel::factory(std::string name, const Co
     } else if(geometry == "staggered") {
         model = std::make_shared<StaggeredPixelDetectorModel>(name, assembly, stack, config);
     } else {
-        LOG(FATAL) << "Model " << name << pathinfo << " geometry parameter is not valid";
+        LOG(ERROR) << "Model " << name << pathinfo << " geometry parameter is not valid";
         // FIXME: The model can probably be silently ignored if we have more model readers later
         throw InvalidValueError(config, "geometry", "model geometry is not supported");
     }
@@ -116,14 +116,14 @@ DetectorModel::DetectorModel(std::string type,
     using namespace ROOT::Math;
 
     // Sensor thickness
-    setSensorThickness(config.get<double>("sensor_thickness"));
+    set_sensor_thickness(config.get<double>("sensor_thickness"));
 
     // Excess around the sensor from the pixel grid
     auto default_sensor_excess = config.get<double>("sensor_excess", 0);
-    setSensorExcessTop(config.get<double>("sensor_excess_top", default_sensor_excess));
-    setSensorExcessBottom(config.get<double>("sensor_excess_bottom", default_sensor_excess));
-    setSensorExcessLeft(config.get<double>("sensor_excess_left", default_sensor_excess));
-    setSensorExcessRight(config.get<double>("sensor_excess_right", default_sensor_excess));
+    set_sensor_excess_top(config.get<double>("sensor_excess_top", default_sensor_excess));
+    set_sensor_excess_bottom(config.get<double>("sensor_excess_bottom", default_sensor_excess));
+    set_sensor_excess_left(config.get<double>("sensor_excess_left", default_sensor_excess));
+    set_sensor_excess_right(config.get<double>("sensor_excess_right", default_sensor_excess));
 
     // Sensor material:
     sensor_material_ = config.get<SensorMaterial>("sensor_material", SensorMaterial::SILICON);
@@ -142,7 +142,7 @@ DetectorModel::DetectorModel(std::string type,
         auto offset = implant_config.get<XYVector>("offset", {0, 0});
         auto orientation = implant_config.get<double>("orientation", 0.);
 
-        add_implant(imtype, shape, std::move(size), offset, orientation, implant_config);
+        add_implant(imtype, shape, size, offset, orientation, implant_config);
 
         auto unused_keys = implant_config.getUnusedKeys();
         if(!unused_keys.empty()) {
@@ -172,17 +172,11 @@ DetectorModel::DetectorModel(std::string type,
 
         auto material = support_config.get<std::string>("material", "g10");
         auto hole_type = support_config.get<std::string>("hole_type", "rectangular");
-        std::transform(hole_type.begin(), hole_type.end(), hole_type.begin(), ::tolower);
+        std::ranges::transform(hole_type, hole_type.begin(), ::tolower);
         auto hole_size = support_config.get<XYVector>("hole_size", {0, 0});
         auto hole_offset = support_config.get<XYVector>("hole_offset", {0, 0});
-        add_support_layer(size,
-                          thickness,
-                          std::move(offset),
-                          std::move(material),
-                          std::move(hole_type),
-                          location,
-                          hole_size,
-                          std::move(hole_offset));
+        add_support_layer(
+            size, thickness, offset, std::move(material), std::move(hole_type), location, hole_size, hole_offset);
 
         auto unused_keys = support_config.getUnusedKeys();
         if(!unused_keys.empty()) {
@@ -204,9 +198,8 @@ void DetectorModel::add_implant(const Implant::Type& type,
                                 const Configuration& config) {
     // Calculate offset from sensor center - sign of the shift depends on whether it's on front- or backside:
     auto offset_z = (getSensorSize().z() - size.z()) / 2. * (type == Implant::Type::FRONTSIDE ? 1 : -1);
-    ROOT::Math::XYZVector full_offset(offset.x(), offset.y(), offset_z);
-    implants_.push_back(
-        Implant(type, shape, std::move(size), std::move(full_offset), ROOT::Math::RotationZ(orientation), config));
+    const ROOT::Math::XYZVector full_offset(offset.x(), offset.y(), offset_z);
+    implants_.push_back(Implant(type, shape, size, full_offset, ROOT::Math::RotationZ(orientation), config));
 }
 
 void DetectorModel::validate() {
@@ -247,13 +240,13 @@ ROOT::Math::XYZPoint DetectorModel::getModelCenter() const {
     }
 
     // Find first and last element of detector assembly stack:
-    auto boundaries = std::minmax_element(
-        stack.begin(), stack.end(), [](std::pair<double, double> const& s1, std::pair<double, double> const& s2) {
+    auto boundaries = std::ranges::minmax_element(
+        stack, [](const std::pair<double, double>& s1, const std::pair<double, double>& s2) noexcept {
             return s1.first < s2.first;
         });
 
-    auto element_first = *boundaries.first;
-    auto element_last = *boundaries.second;
+    auto element_first = *boundaries.min;
+    auto element_last = *boundaries.max;
 
     // Calculate geometrical center as mid-point between boundaries (first element minus half thickness, last element plus
     // half thickness)
@@ -417,9 +410,9 @@ std::optional<ROOT::Math::XYZPoint> DetectorModel::Implant::intersect(const ROOT
         };
 
         // Calculate quadratic parameters with semimajor/minor axes (half-diameter) and discriminant.
-        double A = 4 * dir.x() * dir.x() / size_.x() / size_.x() + 4 * dir.y() * dir.y() / size_.y() / size_.y();
-        double B = 8 * pos.x() * dir.x() / size_.x() / size_.x() + 8 * pos.y() * dir.y() / size_.y() / size_.y();
-        double C = 4 * pos.x() * pos.x() / size_.x() / size_.x() + 4 * pos.y() * pos.y() / size_.y() / size_.y() - 1;
+        const double A = 4 * dir.x() * dir.x() / size_.x() / size_.x() + 4 * dir.y() * dir.y() / size_.y() / size_.y();
+        const double B = 8 * pos.x() * dir.x() / size_.x() / size_.x() + 8 * pos.y() * dir.y() / size_.y() / size_.y();
+        const double C = 4 * pos.x() * pos.x() / size_.x() / size_.x() + 4 * pos.y() * pos.y() / size_.y() / size_.y() - 1;
         auto discriminant = B * B - 4 * A * C;
 
         // No intersection with negative discriminant:

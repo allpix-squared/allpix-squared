@@ -183,7 +183,7 @@ namespace allpix {
          * @brief Set the detector model this field is used for
          * @param model The detector model
          */
-        void setModel(const std::shared_ptr<DetectorModel>& model) { model_ = model; }
+        void setModel(const std::shared_ptr<const DetectorModel>& model) { model_ = model; }
 
     protected:
         /**
@@ -207,7 +207,7 @@ namespace allpix {
          * @param offset The calculated global index to start from
          * @note The index sequence is expanded to the number of elements requested, depending on the template instance
          */
-        template <std::size_t... I> inline auto get_impl(size_t offset, std::index_sequence<I...>) const noexcept;
+        template <std::size_t... I> inline auto get_impl(size_t offset, std::index_sequence<I...> /*unused*/) const noexcept;
 
         /**
          * @brief Helper function to calculate the field index based on the distance from its center
@@ -233,10 +233,11 @@ namespace allpix {
 
         /**
          * @brief Fast floor-to-int implementation without overflow protection as std::floor
+         * @note Implicitly inlined since defined in the class definition
          * @param x Double-precision floating point value
          * @return Integer floored towards negative infinity
          * */
-        static inline int int_floor(double x) noexcept {
+        static int int_floor(double x) noexcept {
             auto i = static_cast<int>(x);
             return i - static_cast<int>(static_cast<double>(i) > x);
         };
@@ -272,7 +273,7 @@ namespace allpix {
         /*
          * Relevant parameters from the detector model for this field
          */
-        std::shared_ptr<DetectorModel> model_;
+        std::shared_ptr<const DetectorModel> model_;
     };
 } // namespace allpix
 

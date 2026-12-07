@@ -18,10 +18,19 @@
 
 namespace allpix {
     /**
+     * @defgroup PhysicsModels Physical process models
+     * @brief Collection of physics models to describe processes
+     */
+
+    /**
      * @ingroup Exceptions
      * @brief Base class for all model exceptions in the framework.
      */
-    class ModelError : public RuntimeError {};
+    class ModelError : public RuntimeError {
+    public:
+        using RuntimeError::RuntimeError; // inherit RuntimeError(...) constructors
+        ModelError() = default;
+    };
 
     /**
      * @ingroup Exceptions

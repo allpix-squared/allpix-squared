@@ -23,6 +23,7 @@ The following authors, in alphabetical order, have developed or contributed to A
 * Marco Bomben, Université de Paris, [mbomben](https://gitlab.cern.ch/mbomben)
 * Koen van den Brandt, Nikhef, [kvandenb](https://gitlab.cern.ch/kvandenb)
 * Ben Bruers, DESY, [bbrueers](https://gitlab.cern.ch/bbrueers)
+* Rickard Brunskog, KTH
 * Carsten Daniel Burgard, DESY, [cburgard](https://gitlab.cern.ch/cburgard)
 * Raul Back Campanelli, Brazilian Synchrotron Light Laboratory, [raul-campanelli](https://github.com/raul-campanelli)
 * Maximilian Felix Caspar, DESY, [mcaspar](https://gitlab.cern.ch/mcaspar)
@@ -34,6 +35,7 @@ The following authors, in alphabetical order, have developed or contributed to A
 * Katharina Dort, University of Gießen, [kdort](https://gitlab.cern.ch/kdort)
 * Simon Gardner, University of Glasgow, [simonge](https://github.com/simonge)
 * Neal Gauvin, Université de Genève, [ngauvin](https://gitlab.cern.ch/ngauvin)
+* Andreas Gsponer, University of California Santa Cruz, [agsponer](https://gitlab.cern.ch/agsponer)
 * Yajun He, DESY, [yajun](https://gitlab.cern.ch/yajun)
 * Ryan Heller, LBNL, [heller3](https://github.com/heller3)
 * Lennart Huth, DESY, [lhuth](https://gitlab.cern.ch/lhuth)

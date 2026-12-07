@@ -15,7 +15,6 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
-#include <cstring>
 #include <filesystem>
 #include <mutex>
 #include <sstream>
@@ -30,9 +29,10 @@
 
 #include "core/config/Configuration.hpp"
 #include "core/geometry/GeometryManager.hpp"
+#include "core/log/log.h"
 #include "core/messenger/Messenger.hpp"
 #include "core/module/exceptions.h"
-#include "core/utils/log.h"
+#include "core/utils/env.h"
 #include "core/utils/text.h"
 #include "core/utils/unit.h"
 #include "tools/geant4/MTRunManager.hpp"
@@ -68,7 +68,7 @@ DepositionCosmicsModule::DepositionCosmicsModule(Configuration& config, Messenge
     config_.set("source_position", ROOT::Math::XYZPoint());
 
     // Add the particle source position to the geometry
-    geo_manager_->addPoint(config_.get<ROOT::Math::XYZPoint>("source_position", ROOT::Math::XYZPoint()));
+    getGeometryManager()->addPoint(config_.get<ROOT::Math::XYZPoint>("source_position", ROOT::Math::XYZPoint()));
 
     // Register lookup path for CRY data files:
     if(config_.has("data_path")) {
@@ -82,8 +82,8 @@ DepositionCosmicsModule::DepositionCosmicsModule(Configuration& config, Messenge
             config_.set<std::string>("data_path", ALLPIX_CRY_DATA_DIRECTORY);
             LOG(TRACE) << "Registered CRY data path from system: " << ALLPIX_CRY_DATA_DIRECTORY;
         } else {
-            const char* data_dirs_env = std::getenv("XDG_DATA_DIRS");
-            if(data_dirs_env == nullptr || strlen(data_dirs_env) == 0) {
+            auto data_dirs_env = allpix::getenv("XDG_DATA_DIRS").value_or("");
+            if(data_dirs_env.empty()) {
                 data_dirs_env = "/usr/local/share/:/usr/share/:";
             }
 
@@ -125,7 +125,7 @@ DepositionCosmicsModule::DepositionCosmicsModule(Configuration& config, Messenge
 
     // Get G4 world size to check the subbox size
     double min_world_size_meters{0};
-    auto world_log_volume = geo_manager_->getExternalObject<G4LogicalVolume>("", "world_log");
+    auto world_log_volume = getGeometryManager()->getExternalObject<G4LogicalVolume>("", "world_log");
     if(world_log_volume != nullptr) {
         auto* world_box = dynamic_cast<G4Box*>(world_log_volume->GetSolid());
         min_world_size_meters = 2e-3 * std::min(world_box->GetXHalfLength(), world_box->GetYHalfLength());
@@ -135,11 +135,11 @@ DepositionCosmicsModule::DepositionCosmicsModule(Configuration& config, Messenge
         // Calculate subbox length required from the maximum coordinates of the setup:
         // Use maximum coordinate instead of setup size to make sure that off-center setups are fully covered
         LOG(DEBUG) << "Calculating subbox length from setup size";
-        auto min = geo_manager_->getMinimumCoordinate();
-        auto max = geo_manager_->getMaximumCoordinate();
+        auto min = getGeometryManager()->getMinimumCoordinate();
+        auto max = getGeometryManager()->getMaximumCoordinate();
         std::vector<double> max_candidates = {
             std::fabs(max.x()), std::fabs(max.y()), std::fabs(min.x()), std::fabs(min.y())};
-        auto max_abs_coord = *std::max_element(begin(max_candidates), end(max_candidates));
+        auto max_abs_coord = *std::ranges::max_element(max_candidates);
 
         // Round margins up to 10 cm
         auto size_meters = static_cast<double>(std::ceil(Units::convert(2 * max_abs_coord, "m") * 10.0)) / 10.0;
@@ -191,7 +191,7 @@ void DepositionCosmicsModule::finalizeThread() {
 
     LOG(DEBUG) << "CRY instance reports simulation time of "
                << Units::display(cry_instance_time_simulated_, {"us", "ms", "s"});
-    std::lock_guard<std::mutex> const lock{stats_mutex_};
+    const std::scoped_lock lock{stats_mutex_};
     total_time_simulated_ += cry_instance_time_simulated_;
 }
 

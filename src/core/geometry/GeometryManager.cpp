@@ -39,9 +39,9 @@
 #include "core/geometry/Detector.hpp"
 #include "core/geometry/DetectorModel.hpp"
 #include "core/geometry/exceptions.h"
+#include "core/log/log.h"
 #include "core/module/exceptions.h"
 #include "core/utils/distributions.h"
-#include "core/utils/log.h"
 #include "core/utils/prng.h"
 #include "core/utils/text.h"
 #include "core/utils/unit.h"
@@ -65,13 +65,12 @@ void GeometryManager::loadGeometry(const std::list<Configuration>& detector_conf
 
         // Read role of this section and default to "active" (i.e. detector)
         auto role = geometry_section.get<std::string>("role", "active");
-        std::transform(role.begin(), role.end(), role.begin(), ::tolower);
+        std::ranges::transform(role, role.begin(), ::tolower);
         if(role == "passive") {
             // Check for duplicate names:
-            auto it = std::find_if(
-                passive_elements_.begin(),
-                passive_elements_.end(),
-                [name = geometry_section.getName()](const Configuration& cfg) { return name == cfg.getName(); });
+            auto it = std::ranges::find_if(
+                passive_elements_,
+                [name = geometry_section.getName()](const Configuration& cfg) noexcept { return name == cfg.getName(); });
             if(it != passive_elements_.end()) {
                 throw PassiveElementExistsError(geometry_section.getName());
             }
@@ -81,7 +80,7 @@ void GeometryManager::loadGeometry(const std::list<Configuration>& detector_conf
 
             // Check material unless it's a GDML file placement
             auto type = geometry_section.get<std::string>("type");
-            std::transform(type.begin(), type.end(), type.begin(), ::tolower);
+            std::ranges::transform(type, type.begin(), ::tolower);
 
             passive_elements_.push_back(geometry_section);
             LOG(DEBUG) << "Passive element " << geometry_section.getName() << ", putting aside";
@@ -98,8 +97,7 @@ void GeometryManager::loadGeometry(const std::list<Configuration>& detector_conf
 
         // Create the detector and add it without model
         // NOTE: cannot use make_shared here due to the private constructor
-        auto detector =
-            std::shared_ptr<Detector>(new Detector(geometry_section.getName(), std::move(position), orientation));
+        auto detector = std::shared_ptr<Detector>(new Detector(geometry_section.getName(), position, orientation));
         addDetector(detector);
 
         // Add a link to the detector to add the model later
@@ -209,7 +207,7 @@ void GeometryManager::addPoint(ROOT::Math::XYZPoint point) {
     if(closed_) {
         throw ModuleError("Geometry is already closed before adding detector");
     }
-    points_.push_back(std::move(point));
+    points_.push_back(point);
 }
 
 /**
@@ -226,7 +224,7 @@ void GeometryManager::addModel(std::shared_ptr<DetectorModel> model) {
     }
 
     LOG(TRACE) << "Registering new model " << model->getType();
-    if(model_names_.find(model->getType()) != model_names_.end()) {
+    if(model_names_.contains(model->getType())) {
         throw DetectorModelExistsError(model->getType());
     }
 
@@ -234,10 +232,8 @@ void GeometryManager::addModel(std::shared_ptr<DetectorModel> model) {
     models_.push_back(std::move(model));
 }
 
-bool GeometryManager::needsModel(const std::string& name) const {
-    return nonresolved_models_.find(name) != nonresolved_models_.end();
-}
-bool GeometryManager::hasModel(const std::string& name) const { return model_names_.find(name) != model_names_.end(); }
+bool GeometryManager::needsModel(const std::string& name) const { return nonresolved_models_.contains(name); }
+bool GeometryManager::hasModel(const std::string& name) const { return model_names_.contains(name); }
 
 /**
  * @throws InvalidDetectorError If a model with this name does not exist
@@ -273,7 +269,7 @@ void GeometryManager::addDetector(std::shared_ptr<Detector> detector) {
         throw DetectorInvalidNameError(detector->getName());
     }
 
-    if(detector_names_.find(detector->getName()) != detector_names_.end()) {
+    if(detector_names_.contains(detector->getName())) {
         throw DetectorExistsError(detector->getName());
     }
 
@@ -281,9 +277,7 @@ void GeometryManager::addDetector(std::shared_ptr<Detector> detector) {
     detectors_.push_back(std::move(detector));
 }
 
-bool GeometryManager::hasDetector(const std::string& name) const {
-    return detector_names_.find(name) != detector_names_.end();
-}
+bool GeometryManager::hasDetector(const std::string& name) const { return detector_names_.contains(name); }
 
 std::vector<std::shared_ptr<Detector>> GeometryManager::getDetectors() {
     if(!closed_) {
@@ -350,7 +344,7 @@ void GeometryManager::close_geometry() {
             std::vector<std::string> valid_sections = {"", "implant", "support"};
             for(auto& conf : model_configs) {
                 auto section_name = allpix::transform(conf.getName(), ::tolower);
-                if(std::find(valid_sections.begin(), valid_sections.end(), section_name) == valid_sections.end()) {
+                if(std::ranges::find(valid_sections, section_name) == valid_sections.end()) {
                     LOG(WARNING) << "Section [" << section_name << "] is not valid in sensor geometry definition.";
                 }
             }
@@ -393,9 +387,9 @@ std::pair<XYZPoint, Rotation3D> GeometryManager::calculate_orientation(const Con
 
     // Calculate possible detector misalignment to be added
     auto misalignment = [&](auto residuals) {
-        double const dx = allpix::normal_distribution<double>(0, residuals.x())(random_generator_);
-        double const dy = allpix::normal_distribution<double>(0, residuals.y())(random_generator_);
-        double const dz = allpix::normal_distribution<double>(0, residuals.z())(random_generator_);
+        const double dx = allpix::normal_distribution<double>(0, residuals.x())(random_generator_);
+        const double dy = allpix::normal_distribution<double>(0, residuals.y())(random_generator_);
+        const double dz = allpix::normal_distribution<double>(0, residuals.z())(random_generator_);
         return DisplacementVector3D<Cartesian3D<double>>(dx, dy, dz);
     };
 

@@ -22,7 +22,7 @@ namespace allpix {
      *
      * This module can deposit charge carriers at defined positions inside the sensitive volume of the detector
      */
-    class DepositionPointChargeModule : public Module {
+    class DepositionPointChargeModule : public DetectorModule {
         /**
          * @brief Types of deposition
          */
@@ -56,8 +56,9 @@ namespace allpix {
 
         /**
          * @brief Deposit charge carriers for every simulated event
+         * @param event Pointer to the event the module is running
          */
-        void run(Event*) override;
+        void run(Event* event) override;
 
     private:
         /**
@@ -65,14 +66,14 @@ namespace allpix {
          * @param event Pointer to current event
          * @param position
          */
-        void DepositPoint(Event*, const ROOT::Math::XYZPoint& position);
+        void deposit_point(Event* event, const ROOT::Math::XYZPoint& position);
 
         /**
          * @brief Helper function to deposit charges along a line
          * @param event Pointer to current event
          * @param position
          */
-        void DepositLine(Event*, const ROOT::Math::XYZPoint& position);
+        void deposit_line(Event* event, const ROOT::Math::XYZPoint& position);
 
         /**
          * @brief Finds and returns the points where a line with mip_direction through a given point intersects the sensor
@@ -82,12 +83,9 @@ namespace allpix {
          * @note This method uses the Liang-Barsky clipping of a line segment with a box
          */
         std::tuple<ROOT::Math::XYZPoint, ROOT::Math::XYZPoint>
-        SensorIntersection(const ROOT::Math::XYZPoint& line_origin) const;
+        sensor_intersection(const ROOT::Math::XYZPoint& line_origin) const;
 
-        Messenger* messenger_;
-
-        std::shared_ptr<Detector> detector_;
-        std::shared_ptr<allpix::DetectorModel> detector_model_;
+        std::shared_ptr<const DetectorModel> detector_model_;
 
         DepositionModel model_;
         SourceType type_;
@@ -108,8 +106,8 @@ namespace allpix {
         bool output_plots_{};
         int output_plots_bins_per_um_{};
 
-        Histogram<TH2D> deposition_position_xy;
-        Histogram<TH2D> deposition_position_xz;
-        Histogram<TH2D> deposition_position_yz;
+        Histogram<TH2D> deposition_position_xy_;
+        Histogram<TH2D> deposition_position_xz_;
+        Histogram<TH2D> deposition_position_yz_;
     };
 } // namespace allpix

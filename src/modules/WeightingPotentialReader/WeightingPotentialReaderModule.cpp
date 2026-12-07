@@ -16,7 +16,6 @@
 #include <cmath>
 #include <cstddef>
 #include <limits>
-#include <math.h>
 #include <memory>
 #include <new>
 #include <ostream>
@@ -32,11 +31,11 @@
 #include "core/config/exceptions.h"
 #include "core/geometry/Detector.hpp"
 #include "core/geometry/DetectorField.hpp"
+#include "core/log/log.h"
 #include "core/messenger/Messenger.hpp"
 #include "core/module/Module.hpp"
 #include "core/module/exceptions.h"
 #include "core/utils/enum.h"
-#include "core/utils/log.h"
 #include "core/utils/unit.h"
 #include "objects/Pixel.hpp"
 #include "tools/field_parser.h"
@@ -44,9 +43,9 @@
 using namespace allpix;
 
 WeightingPotentialReaderModule::WeightingPotentialReaderModule(Configuration& config,
-                                                               Messenger* /*unused*/,
+                                                               Messenger* messenger,
                                                                std::shared_ptr<Detector> detector)
-    : Module(config, detector), detector_(std::move(detector)) {
+    : DetectorModule(config, messenger, std::move(detector)) {
     // Enable multithreading of this module if multithreading is enabled
     allow_multithreading();
 }
@@ -56,7 +55,7 @@ void WeightingPotentialReaderModule::initialize() {
     auto field_model = config_.get<WeightingPotential>("model");
 
     // Calculate thickness domain
-    auto model = detector_->getModel();
+    auto model = getDetector()->getModel();
     auto potential_depth = config_.get<double>("potential_depth", model->getSensorSize().z());
     if(potential_depth - model->getSensorSize().z() > std::numeric_limits<double>::epsilon()) {
         throw InvalidValueError(
@@ -89,13 +88,13 @@ void WeightingPotentialReaderModule::initialize() {
         }
 
         // Set the field grid, provide scale factors as fraction of the pixel pitch for correct scaling:
-        detector_->setWeightingPotentialGrid(field_data.getData(),
-                                             field_data.getDimensions(),
-                                             field_data.getSize(),
-                                             field_mapping,
-                                             field_scale,
-                                             {0.0, 0.0},
-                                             thickness_domain);
+        getDetector()->setWeightingPotentialGrid(field_data.getData(),
+                                                 field_data.getDimensions(),
+                                                 field_data.getSize(),
+                                                 field_mapping,
+                                                 field_scale,
+                                                 {0.0, 0.0},
+                                                 thickness_domain);
     } else if(field_model == WeightingPotential::PAD) {
         LOG(TRACE) << "Adding weighting potential from pad in plane condenser";
 
@@ -114,7 +113,7 @@ void WeightingPotentialReaderModule::initialize() {
         }
 
         auto function = get_pad_potential_function({implant.x(), implant.y()}, thickness_domain);
-        detector_->setWeightingPotentialFunction(function, thickness_domain, FieldType::CUSTOM);
+        getDetector()->setWeightingPotentialFunction(function, thickness_domain, FieldType::CUSTOM);
     }
 
     // Produce histograms if needed
@@ -141,10 +140,10 @@ WeightingPotentialReaderModule::get_pad_potential_function(const ROOT::Math::XYV
             };
 
             // Shift the x and y coordinates by plus/minus half the implant size:
-            double const x1 = x - implant.x() / 2;
-            double const x2 = x + implant.x() / 2;
-            double const y1 = y - implant.y() / 2;
-            double const y2 = y + implant.y() / 2;
+            const double x1 = x - implant.x() / 2;
+            const double x2 = x + implant.x() / 2;
+            const double y1 = y - implant.y() / 2;
+            const double y2 = y + implant.y() / 2;
 
             // Calculate arctan sum and return
             return arctan(x1, y1, u) + arctan(x2, y2, u) - arctan(x1, y2, u) - arctan(x2, y1, u);
@@ -167,7 +166,7 @@ WeightingPotentialReaderModule::get_pad_potential_function(const ROOT::Math::XYV
 void WeightingPotentialReaderModule::create_output_plots() {
     LOG(TRACE) << "Creating output plots";
 
-    auto model = detector_->getModel();
+    auto model = getDetector()->getModel();
 
     auto center = model->getPixelCenter(1, 1);
     auto size =
@@ -176,24 +175,24 @@ void WeightingPotentialReaderModule::create_output_plots() {
     auto position = config_.get<ROOT::Math::XYPoint>("output_plots_position", {center.x(), center.y()});
     auto steps = config_.get<size_t>("output_plots_steps", 500);
 
-    double const x_min = center.x() - size.x() / 2.0;
-    double const x_max = center.x() + size.x() / 2.0;
-    double const y_min = center.y() - size.y() / 2.0;
-    double const y_max = center.y() + size.y() / 2.0;
-    double const z_min = center.z() - size.z() / 2.0;
-    double const z_max = center.z() + size.z() / 2.0;
+    const double x_min = center.x() - size.x() / 2.0;
+    const double x_max = center.x() + size.x() / 2.0;
+    const double y_min = center.y() - size.y() / 2.0;
+    const double y_max = center.y() + size.y() / 2.0;
+    const double z_min = center.z() - size.z() / 2.0;
+    const double z_max = center.z() + size.z() / 2.0;
 
     // Create 1D histograms
-    std::string const title = "#phi_{w}/V_{w} at " + Units::display(position, {"um"}) + ";z (mm);unit potential";
+    const std::string title = "#phi_{w}/V_{w} at " + Units::display(position, {"um"}) + ";z (mm);unit potential";
     auto histogram = CreateHistogram<TH1F>("potential1d", title.c_str(), static_cast<int>(steps), z_min, z_max);
 
     // Get the weighting potential at every index
     for(size_t j = 0; j < steps; ++j) {
-        double const z = z_min + ((static_cast<double>(j) + 0.5) / static_cast<double>(steps)) * (z_max - z_min);
+        const double z = z_min + ((static_cast<double>(j) + 0.5) / static_cast<double>(steps)) * (z_max - z_min);
         auto pos = ROOT::Math::XYZPoint(position.x(), position.y(), z);
 
         // Get potential from detector and fill the histogram
-        auto potential = detector_->getWeightingPotential(pos, Pixel::Index(1, 1));
+        auto potential = getDetector()->getWeightingPotential(pos, Pixel::Index(1, 1));
         histogram->Fill(z, potential);
     }
 
@@ -233,18 +232,20 @@ void WeightingPotentialReaderModule::create_output_plots() {
     // Get the weighting potential at every index
     for(size_t j = 0; j < steps; ++j) {
         LOG_PROGRESS(INFO, "plotting") << "Plotting weighting potential: " << 100 * j * steps / (steps * steps) << "%";
-        double const z = z_min + ((static_cast<double>(j) + 0.5) / static_cast<double>(steps)) * (z_max - z_min);
+        const double z = z_min + ((static_cast<double>(j) + 0.5) / static_cast<double>(steps)) * (z_max - z_min);
 
         // Scan horizontally over three pixels (from -1.5 pitch to +1.5 pitch)
         for(size_t k = 0; k < steps; ++k) {
-            double const x =
+            const double x =
                 center.x() - size.x() / 2.0 + ((static_cast<double>(k) + 0.5) / static_cast<double>(steps)) * size.x();
-            double const y =
+            const double y =
                 center.y() - size.y() / 2.0 + ((static_cast<double>(k) + 0.5) / static_cast<double>(steps)) * size.y();
 
             // Get potential from detector and fill histogram. We calculate relative to pixel (1,1) so we need to shift:
-            auto potential_x = detector_->getWeightingPotential(ROOT::Math::XYZPoint(x, center.y(), z), Pixel::Index(1, 1));
-            auto potential_y = detector_->getWeightingPotential(ROOT::Math::XYZPoint(center.x(), y, z), Pixel::Index(1, 1));
+            auto potential_x =
+                getDetector()->getWeightingPotential(ROOT::Math::XYZPoint(x, center.y(), z), Pixel::Index(1, 1));
+            auto potential_y =
+                getDetector()->getWeightingPotential(ROOT::Math::XYZPoint(center.x(), y, z), Pixel::Index(1, 1));
 
             histogram2Dx->Fill(x, z, potential_x);
             histogram2Dy->Fill(y, z, potential_y);
@@ -253,13 +254,13 @@ void WeightingPotentialReaderModule::create_output_plots() {
 
     for(size_t j = 0; j < steps; ++j) {
         LOG_PROGRESS(INFO, "plotting") << "Plotting weighting potential: " << 100 * j * steps / (steps * steps) << "%";
-        double const x =
+        const double x =
             center.x() - size.x() / 2.0 + ((static_cast<double>(j) + 0.5) / static_cast<double>(steps)) * size.x();
         // Scan horizontally over three pixels (from -1.5 pitch to +1.5 pitch)
         for(size_t k = 0; k < steps; ++k) {
-            double const y =
+            const double y =
                 center.y() - size.y() / 2.0 + ((static_cast<double>(k) + 0.5) / static_cast<double>(steps)) * size.y();
-            auto potential_z = detector_->getWeightingPotential(ROOT::Math::XYZPoint(x, y, zcut), Pixel::Index(1, 1));
+            auto potential_z = getDetector()->getWeightingPotential(ROOT::Math::XYZPoint(x, y, zcut), Pixel::Index(1, 1));
             histogram2Dz->Fill(x, y, potential_z);
         }
     }

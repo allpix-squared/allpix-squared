@@ -33,7 +33,7 @@ namespace allpix {
      * Reads the tree of objects in the data format of the \ref ROOTObjectWriterModule. Converts all the stored objects that
      * are supported back to messages containing those objects and dispatches those messages.
      */
-    class ROOTObjectReaderModule : public Module {
+    class ROOTObjectReaderModule : public UniqueModule {
     public:
         using MessageCreatorMap =
             std::map<std::type_index,
@@ -43,13 +43,23 @@ namespace allpix {
          * @brief Constructor for this unique module
          * @param config Configuration object for this module as retrieved from the steering file
          * @param messenger Pointer to the messenger object to allow binding to messages on the bus
-         * @param geo_mgr Pointer to the geometry manager, containing the detectors
+         * @param geo_manager Pointer to the geometry manager, containing the detectors
          */
-        ROOTObjectReaderModule(Configuration& config, Messenger* messenger, GeometryManager* geo_mgr);
+        ROOTObjectReaderModule(Configuration& config, Messenger* messenger, GeometryManager* geo_manager);
         /**
          * @brief Destructor deletes the internal objects read from ROOT Tree
          */
         ~ROOTObjectReaderModule() override;
+
+        /// @{
+        /**
+         * @brief Copying and moving the module is not allowed
+         */
+        ROOTObjectReaderModule(const ROOTObjectReaderModule&) = delete;
+        ROOTObjectReaderModule& operator=(const ROOTObjectReaderModule&) = delete;
+        ROOTObjectReaderModule(ROOTObjectReaderModule&&) = delete;
+        ROOTObjectReaderModule& operator=(ROOTObjectReaderModule&&) = delete;
+        /// @}
 
         /**
          * @brief Open the ROOT file containing the stored output data
@@ -58,8 +68,9 @@ namespace allpix {
 
         /**
          * @brief Convert the objects stored for the current event to messages
+         * @param event Pointer to the event the module is running
          */
-        void run(Event*) override;
+        void run(Event* event) override;
 
         /**
          * @brief Output summary and close the ROOT file
@@ -67,14 +78,11 @@ namespace allpix {
         void finalize() override;
 
     private:
-        Messenger* messenger_;
-        GeometryManager* geo_mgr_;
-
         /**
          * @brief Internal object storing objects and information to construct a message from tree
          */
         struct message_info {
-            std::vector<Object*>* objects;
+            std::vector<Object*>* objects{nullptr};
             std::shared_ptr<Detector> detector;
             std::string name;
             std::shared_ptr<BaseMessage> message;

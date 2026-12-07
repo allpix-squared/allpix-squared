@@ -38,7 +38,7 @@ namespace allpix {
                 : deposition_time_(deposition_time), charge_(total_charge), type_(type), state_(state) {}
 
             void updateState(CarrierState state) { state_ = state; }
-            void addPoint(ROOT::Math::XYZPoint position, double time) { points_.emplace_back(std::move(position), time); }
+            void addPoint(ROOT::Math::XYZPoint position, double time) { points_.emplace_back(position, time); }
 
             double getDepositionTime() const { return deposition_time_; }
             unsigned int getCharge() const { return charge_; }
@@ -404,7 +404,7 @@ namespace allpix {
 
     private:
         static std::tuple<double, double, double, double, double, double, double, double, unsigned long, double>
-        get_plot_settings(const std::shared_ptr<DetectorModel>& model,
+        get_plot_settings(const std::shared_ptr<const DetectorModel>& model,
                           const Configuration& config,
                           const OutputPlotPoints& output_plot_points) {
 

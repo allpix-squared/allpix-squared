@@ -34,6 +34,16 @@ namespace allpix {
     public:
         ~WorkerRunManager() override;
 
+        /// @{
+        /**
+         * @brief Copying and moving the run manager is not allowed
+         */
+        WorkerRunManager(const WorkerRunManager&) = delete;
+        WorkerRunManager& operator=(const WorkerRunManager&) = delete;
+        WorkerRunManager(WorkerRunManager&&) = delete;
+        WorkerRunManager& operator=(WorkerRunManager&&) = delete;
+        /// @}
+
         /**
          * @brief Executes specified number of events.
          *
@@ -99,7 +109,7 @@ namespace allpix {
          *
          * Merge the run results with the master results. It will now do nothing.
          */
-        void MergePartialResults(G4bool) override {}
+        void MergePartialResults(G4bool /*mergeEvents*/) override {}
 #endif
     };
 } // namespace allpix

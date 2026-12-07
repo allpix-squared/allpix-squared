@@ -30,7 +30,7 @@
 
 #include "core/config/ConfigStack.hpp"
 #include "core/config/exceptions.h"
-#include "core/utils/log.h"
+#include "core/log/log.h"
 #include "objects/Pixel.hpp"
 #include "tools/ROOT.h"
 
@@ -78,7 +78,7 @@ namespace allpix {
          * @param stack Stack with the configuration for this model
          * @return Detector model instantiated from the configuration
          */
-        static std::shared_ptr<DetectorModel> factory(std::string name, const ConfigStack&);
+        static std::shared_ptr<DetectorModel> factory(std::string name, const ConfigStack& stack);
 
         /**
          * @brief Helper method to determine if this detector model is of a given type
@@ -86,7 +86,7 @@ namespace allpix {
          *     if(model->is<PixelDetectorModel>()) { }
          * @return Boolean indication whether this model is of the given type or not
          */
-        template <class T> bool is() { return dynamic_cast<T*>(this) != nullptr; }
+        template <class T> bool is() const { return dynamic_cast<const T*>(this) != nullptr; }
 
         /**
          * @brief Helper class to hold implant definitions for a detector model
@@ -165,7 +165,7 @@ namespace allpix {
                     ROOT::Math::XYZVector offset,
                     ROOT::Math::RotationZ orientation,
                     Configuration config)
-                : type_(type), shape_(shape), size_(std::move(size)), offset_(std::move(offset)), orientation_(orientation),
+                : type_(type), shape_(shape), size_(size), offset_(offset), orientation_(orientation),
                   config_(std::move(config)) {}
 
             // Actual parameters returned
@@ -206,7 +206,7 @@ namespace allpix {
          */
         const std::string& getType() const { return type_; }
 
-        const std::shared_ptr<DetectorAssembly> getAssembly() const { return assembly_; }
+        std::shared_ptr<DetectorAssembly> getAssembly() const { return assembly_; }
 
         /**
          * @brief Get local coordinate of the position and rotation center in global frame
@@ -261,9 +261,10 @@ namespace allpix {
 
         /**
          * @brief Return all implants
+         * @note Implicitly inlined since defined in the class definition
          * @return List of all the implants
          */
-        inline const std::vector<Implant>& getImplants() const { return implants_; };
+        const std::vector<Implant>& getImplants() const { return implants_; };
 
         /**
          * @brief Get total size of the pixel grid
@@ -416,7 +417,7 @@ namespace allpix {
          *
          * @note This method is purely virtual and must be implemented by the respective concrete detector model classes
          */
-        virtual bool isWithinMatrix(const int x, const int y) const = 0;
+        virtual bool isWithinMatrix(int x, int y) const = 0;
 
         /**
          * @brief Returns if a position is within the grid of pixels defined for the device
@@ -438,7 +439,7 @@ namespace allpix {
          *
          * @note This method is purely virtual and must be implemented by the respective concrete detector model classes
          */
-        virtual ROOT::Math::XYZPoint getPixelCenter(const int x, const int y) const = 0;
+        virtual ROOT::Math::XYZPoint getPixelCenter(int x, int y) const = 0;
         /**
          * @brief Return X,Y indices of a pixel corresponding to a local position in a sensor.
          * @param local_pos Position in local coordinates of the detector model
@@ -468,7 +469,7 @@ namespace allpix {
          *
          * @note This method is purely virtual and must be implemented by the respective concrete detector model classes
          */
-        virtual std::set<Pixel::Index> getNeighbors(const Pixel::Index& idx, const size_t distance) const = 0;
+        virtual std::set<Pixel::Index> getNeighbors(const Pixel::Index& idx, size_t distance) const = 0;
 
         /**
          * @brief Check if two pixel indices are neighbors to each other
@@ -479,48 +480,48 @@ namespace allpix {
          *
          * @note This method is purely virtual and must be implemented by the respective concrete detector model classes
          */
-        virtual bool areNeighbors(const Pixel::Index& seed, const Pixel::Index& entrant, const size_t distance) const = 0;
+        virtual bool areNeighbors(const Pixel::Index& seed, const Pixel::Index& entrant, size_t distance) const = 0;
 
     protected:
         /**
          * @brief Set number of pixels (replicated blocks in generic sensors)
          * @param val Number of two dimensional pixels
          */
-        void setNPixels(ROOT::Math::DisplacementVector2D<ROOT::Math::Cartesian2D<unsigned int>> val) {
-            number_of_pixels_ = std::move(val);
+        void set_n_pixels(ROOT::Math::DisplacementVector2D<ROOT::Math::Cartesian2D<unsigned int>> val) {
+            number_of_pixels_ = val;
         }
 
         /**
          * @brief Set the size of a pixel
          * @param val Size of a pixel
          */
-        void setPixelSize(ROOT::Math::XYVector val) { pixel_size_ = std::move(val); }
+        void set_pixel_size(ROOT::Math::XYVector val) { pixel_size_ = val; }
 
         /**
          * @brief Set the thickness of the sensor
          * @param val Thickness of the sensor
          */
-        void setSensorThickness(double val) { sensor_thickness_ = val; }
+        void set_sensor_thickness(double val) { sensor_thickness_ = val; }
         /**
          * @brief Set the excess at the top of the sensor (positive y-coordinate)
          * @param val Sensor top excess
          */
-        void setSensorExcessTop(double val) { sensor_excess_.at(0) = val; }
+        void set_sensor_excess_top(double val) { sensor_excess_.at(0) = val; }
         /**
          * @brief Set the excess at the right of the sensor (positive x-coordinate)
          * @param val Sensor right excess
          */
-        void setSensorExcessRight(double val) { sensor_excess_.at(1) = val; }
+        void set_sensor_excess_right(double val) { sensor_excess_.at(1) = val; }
         /**
          * @brief Set the excess at the bottom of the sensor (negative y-coordinate)
          * @param val Sensor bottom excess
          */
-        void setSensorExcessBottom(double val) { sensor_excess_.at(2) = val; }
+        void set_sensor_excess_bottom(double val) { sensor_excess_.at(2) = val; }
         /**
          * @brief Set the excess at the left of the sensor (negative x-coordinate)
          * @param val Sensor right excess
          */
-        void setSensorExcessLeft(double val) { sensor_excess_.at(3) = val; }
+        void set_sensor_excess_left(double val) { sensor_excess_.at(3) = val; }
 
         std::string type_;
 
@@ -583,15 +584,10 @@ namespace allpix {
                                const SupportLayer::Location location,
                                const ROOT::Math::XYVector& hole_size,
                                ROOT::Math::XYVector hole_offset) {
-            ROOT::Math::XYZVector full_size(size.x(), size.y(), thickness);
-            ROOT::Math::XYZVector full_hole_size(hole_size.x(), hole_size.y(), thickness);
-            support_layers_.push_back(SupportLayer(std::move(full_size),
-                                                   std::move(offset),
-                                                   std::move(material),
-                                                   std::move(type),
-                                                   location,
-                                                   std::move(full_hole_size),
-                                                   std::move(hole_offset)));
+            const ROOT::Math::XYZVector full_size(size.x(), size.y(), thickness);
+            const ROOT::Math::XYZVector full_hole_size(hole_size.x(), hole_size.y(), thickness);
+            support_layers_.push_back(SupportLayer(
+                full_size, offset, std::move(material), std::move(type), location, full_hole_size, hole_offset));
         }
 
         // Validation of the detector model

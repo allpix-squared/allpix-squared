@@ -11,6 +11,12 @@
 
 #include "TransientPropagationModule.hpp"
 
+#include <Eigen/Core>
+#include <Math/Point3Dfwd.h>
+#include <TH1.h>
+#include <TH2.h>
+#include <TProfile.h>
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <functional>
@@ -23,22 +29,16 @@
 #include <utility>
 #include <vector>
 
-#include <Eigen/Core>
-#include <Math/Point3Dfwd.h>
-#include <TH1.h>
-#include <TH2.h>
-#include <TProfile.h>
-
 #include "core/config/Configuration.hpp"
 #include "core/geometry/Detector.hpp"
 #include "core/geometry/DetectorField.hpp"
+#include "core/log/log.h"
 #include "core/messenger/Messenger.hpp"
 #include "core/messenger/delegates.h"
 #include "core/module/Event.hpp"
 #include "core/module/Module.hpp"
 #include "core/module/exceptions.h"
 #include "core/utils/distributions.h"
-#include "core/utils/log.h"
 #include "core/utils/text.h"
 #include "core/utils/unit.h"
 #include "objects/DepositedCharge.hpp"
@@ -58,10 +58,10 @@ using namespace ROOT::Math;
 TransientPropagationModule::TransientPropagationModule(Configuration& config,
                                                        Messenger* messenger,
                                                        std::shared_ptr<Detector> detector)
-    : Module(config, detector), messenger_(messenger), detector_(std::move(detector)) {
+    : DetectorModule(config, messenger, std::move(detector)) {
 
     // Save detector model
-    model_ = detector_->getModel();
+    model_ = getDetector()->getModel();
 
     // Require deposits message for single detector:
     messenger_->bindSingle<DepositedChargeMessage>(this, MsgFlags::REQUIRED);
@@ -110,7 +110,7 @@ TransientPropagationModule::TransientPropagationModule(Configuration& config,
     distance_ = config_.get<unsigned int>("distance");
     charge_per_step_ = config_.get<unsigned int>("charge_per_step");
     max_charge_groups_ = config_.get<unsigned int>("max_charge_groups");
-    boltzmann_kT_ = Units::get(8.6173333e-5, "eV/K") * temperature_;
+    boltzmann_kt_ = Units::get(8.6173333e-5, "eV/K") * temperature_;
     surface_reflectivity_ = config_.get<double>("surface_reflectivity");
 
     max_multiplication_level_ = config.get<unsigned int>("max_multiplication_level");
@@ -138,33 +138,33 @@ TransientPropagationModule::TransientPropagationModule(Configuration& config,
 
     // Parameter for charge transport in magnetic field (approximated from graphs:
     // http://www.ioffe.ru/SVA/NSM/Semicond/Si/electric.html) FIXME
-    electron_Hall_ = 1.15;
-    hole_Hall_ = 0.9;
+    electron_hall_ = 1.15;
+    hole_hall_ = 0.9;
 }
 
 void TransientPropagationModule::initialize() {
 
     // Check for electric field
-    if(!detector_->hasElectricField()) {
+    if(!getDetector()->hasElectricField()) {
         LOG(WARNING) << "This detector does not have an electric field.";
     }
 
-    if(!detector_->hasWeightingPotential()) {
+    if(!getDetector()->hasWeightingPotential()) {
         throw ModuleError("This module requires a weighting potential.");
     }
 
-    if(detector_->getElectricFieldType() == FieldType::LINEAR) {
+    if(getDetector()->getElectricFieldType() == FieldType::LINEAR) {
         LOG(ERROR) << "This module will likely produce unphysical results when applying linear electric fields.";
     }
 
     // Prepare mobility model
-    mobility_ = Mobility(config_, model_->getSensorMaterial(), detector_->hasDopingProfile());
+    mobility_ = Mobility(config_, model_->getSensorMaterial(), getDetector()->hasDopingProfile());
 
     // Prepare recombination model
-    recombination_ = Recombination(config_, detector_->hasDopingProfile());
+    recombination_ = Recombination(config_, getDetector()->hasDopingProfile());
 
     // Prepare trapping model
-    trapping_ = Trapping(config_);
+    trapping_ = Trapping(config_, model_->getSensorSize().z());
 
     // Prepare detrapping model
     detrapping_ = Detrapping(config_);
@@ -179,7 +179,7 @@ void TransientPropagationModule::initialize() {
     }
 
     // Check for magnetic field
-    has_magnetic_field_ = detector_->hasMagneticField();
+    has_magnetic_field_ = getDetector()->hasMagneticField();
     if(has_magnetic_field_) {
         if(config_.get<bool>("ignore_magnetic_field")) {
             has_magnetic_field_ = false;
@@ -462,7 +462,8 @@ void TransientPropagationModule::run(Event* event) {
 
         auto charge_per_step = charge_per_step_;
         if(max_charge_groups_ > 0 && deposit.getCharge() / charge_per_step > max_charge_groups_) {
-            charge_per_step = static_cast<unsigned int>(ceil(static_cast<double>(deposit.getCharge()) / max_charge_groups_));
+            charge_per_step =
+                static_cast<unsigned int>(std::ceil(static_cast<double>(deposit.getCharge()) / max_charge_groups_));
             deposits_exceeding_max_groups_++;
             LOG(INFO) << "Deposited charge: " << deposit.getCharge()
                       << ", which exceeds the maximum number of charge groups allowed. Increasing charge_per_step to "
@@ -470,9 +471,7 @@ void TransientPropagationModule::run(Event* event) {
         }
         while(charges_remaining > 0) {
             // Define number of charges to be propagated and remove charges of this step from the total
-            if(charge_per_step > charges_remaining) {
-                charge_per_step = charges_remaining;
-            }
+            charge_per_step = std::min(charge_per_step, charges_remaining);
             charges_remaining -= charge_per_step;
 
             // Get position and propagate through sensor
@@ -524,7 +523,7 @@ void TransientPropagationModule::run(Event* event) {
     }
 
     // Create a new message with propagated charges
-    auto propagated_charge_message = std::make_shared<PropagatedChargeMessage>(std::move(propagated_charges), detector_);
+    auto propagated_charge_message = std::make_shared<PropagatedChargeMessage>(std::move(propagated_charges), getDetector());
 
     // Dispatch the message with propagated charges
     messenger_->dispatchMessage(this, std::move(propagated_charge_message), event);
@@ -571,8 +570,8 @@ TransientPropagationModule::propagate(Event* event,
 
     // Define a function to compute the diffusion
     auto carrier_diffusion = [&](double efield_mag, double doping, double timestep) -> Eigen::Vector3d {
-        double const diffusion_constant = boltzmann_kT_ * mobility_(type, efield_mag, doping);
-        double const diffusion_std_dev = std::sqrt(2. * diffusion_constant * timestep);
+        const double diffusion_constant = boltzmann_kt_ * mobility_(type, efield_mag, doping);
+        const double diffusion_std_dev = std::sqrt(2. * diffusion_constant * timestep);
 
         // Compute the independent diffusion in three
         allpix::normal_distribution<double> gauss_distribution(0, diffusion_std_dev);
@@ -583,37 +582,37 @@ TransientPropagationModule::propagate(Event* event,
     };
 
     // Survival probability of this charge carrier package, evaluated at every step
-    allpix::uniform_real_distribution<double> const uniform_distribution(0, 1);
+    const allpix::uniform_real_distribution<double> uniform_distribution(0, 1);
 
     // Define lambda functions to compute the charge carrier velocity with or without magnetic field
-    std::function<Eigen::Vector3d(double, const Eigen::Vector3d&)> const carrier_velocity_noB =
+    const std::function<Eigen::Vector3d(double, const Eigen::Vector3d&)> carrier_velocity_noB =
         [&](double, const Eigen::Vector3d& cur_pos) -> Eigen::Vector3d {
-        auto raw_field = detector_->getElectricField(static_cast<ROOT::Math::XYZPoint>(cur_pos));
-        Eigen::Vector3d const efield(raw_field.x(), raw_field.y(), raw_field.z());
+        auto raw_field = getDetector()->getElectricField(static_cast<ROOT::Math::XYZPoint>(cur_pos));
+        const Eigen::Vector3d efield(raw_field.x(), raw_field.y(), raw_field.z());
 
-        auto doping = detector_->getDopingConcentration(static_cast<ROOT::Math::XYZPoint>(cur_pos));
+        auto doping = getDetector()->getDopingConcentration(static_cast<ROOT::Math::XYZPoint>(cur_pos));
 
         return static_cast<int>(type) * mobility_(type, efield.norm(), doping) * efield;
     };
 
-    std::function<Eigen::Vector3d(double, const Eigen::Vector3d&)> const carrier_velocity_withB =
+    const std::function<Eigen::Vector3d(double, const Eigen::Vector3d&)> carrier_velocity_withB =
         [&](double, const Eigen::Vector3d& cur_pos) -> Eigen::Vector3d {
-        auto raw_field = detector_->getElectricField(static_cast<ROOT::Math::XYZPoint>(cur_pos));
-        Eigen::Vector3d const efield(raw_field.x(), raw_field.y(), raw_field.z());
+        auto raw_field = getDetector()->getElectricField(static_cast<ROOT::Math::XYZPoint>(cur_pos));
+        const Eigen::Vector3d efield(raw_field.x(), raw_field.y(), raw_field.z());
 
-        auto magnetic_field = detector_->getMagneticField(static_cast<ROOT::Math::XYZPoint>(cur_pos));
-        Eigen::Vector3d const bfield(magnetic_field.x(), magnetic_field.y(), magnetic_field.z());
+        auto magnetic_field = getDetector()->getMagneticField(static_cast<ROOT::Math::XYZPoint>(cur_pos));
+        const Eigen::Vector3d bfield(magnetic_field.x(), magnetic_field.y(), magnetic_field.z());
 
-        auto doping = detector_->getDopingConcentration(static_cast<ROOT::Math::XYZPoint>(cur_pos));
+        auto doping = getDetector()->getDopingConcentration(static_cast<ROOT::Math::XYZPoint>(cur_pos));
 
         auto mob = mobility_(type, efield.norm(), doping);
         auto exb = efield.cross(bfield);
 
         Eigen::Vector3d term1;
-        double const hallFactor = (type == CarrierType::ELECTRON ? electron_Hall_ : hole_Hall_);
+        const double hallFactor = (type == CarrierType::ELECTRON ? electron_hall_ : hole_hall_);
         term1 = static_cast<int>(type) * mob * hallFactor * exb;
 
-        Eigen::Vector3d const term2 = mob * mob * hallFactor * hallFactor * efield.dot(bfield) * bfield;
+        const Eigen::Vector3d term2 = mob * mob * hallFactor * hallFactor * efield.dot(bfield) * bfield;
 
         auto rnorm = 1 + mob * mob * hallFactor * hallFactor * bfield.dot(bfield);
         return static_cast<int>(type) * mob * (efield + term1 + term2) / rnorm;
@@ -628,7 +627,7 @@ TransientPropagationModule::propagate(Event* event,
     ROOT::Math::XYZVector efield{};
     ROOT::Math::XYZVector last_efield{};
     // Initialize last_efield for first pass through the while loop
-    last_efield = detector_->getElectricField(static_cast<ROOT::Math::XYZPoint>(last_position));
+    last_efield = getDetector()->getElectricField(static_cast<ROOT::Math::XYZPoint>(last_position));
     size_t next_idx = 0;
     auto state = CarrierState::MOTION;
     while(state == CarrierState::MOTION && (initial_time_local + runge_kutta.getTime()) < integration_time_) {
@@ -643,8 +642,8 @@ TransientPropagationModule::propagate(Event* event,
         }
 
         // Get electric field at current (pre-step) position
-        efield = detector_->getElectricField(static_cast<ROOT::Math::XYZPoint>(position));
-        auto doping = detector_->getDopingConcentration(static_cast<ROOT::Math::XYZPoint>(position));
+        efield = getDetector()->getElectricField(static_cast<ROOT::Math::XYZPoint>(position));
+        auto doping = getDetector()->getDopingConcentration(static_cast<ROOT::Math::XYZPoint>(position));
 
         // Execute a Runge-Kutta step
         auto step = runge_kutta.step();
@@ -718,8 +717,10 @@ TransientPropagationModule::propagate(Event* event,
         }
 
         // Check if the charge carrier has been trapped:
+        const double dpos_drift = step.value.norm(); // drift-only distance in this RK step
         if(state == CarrierState::MOTION &&
-           trapping_(type, uniform_distribution(event->getRandomEngine()), timestep_, std::sqrt(efield.Mag2()))) {
+           trapping_(
+               type, uniform_distribution(event->getRandomEngine()), timestep_, std::sqrt(efield.Mag2()), dpos_drift)) {
             LOG(TRACE) << "Trapping charge " << charge << " at " << position.x() << "," << position.y() << ","
                        << position.z() << " and time " << runge_kutta.getTime();
             if(output_plots_) {
@@ -757,7 +758,7 @@ TransientPropagationModule::propagate(Event* event,
 
             // For each charge carrier draw a number to determine the number of
             // secondaries generated in this step
-            double const log_prob = 1. / std::log1p(-1. / local_gain);
+            const double log_prob = 1. / std::log1p(-1. / local_gain);
             for(unsigned int i_carrier = 0; i_carrier < charge; ++i_carrier) {
                 n_secondaries +=
                     static_cast<unsigned int>(std::log(uniform_distribution(event->getRandomEngine())) * log_prob);
@@ -810,9 +811,10 @@ TransientPropagationModule::propagate(Event* event,
         auto idx = Pixel::Index(xpixel, ypixel);
         auto neighbors = model_->getNeighbors(idx, distance_);
 
-        // If the charge carrier crossed pixel boundaries, ensure that we always calculate the induced current for both of
-        // them by extending the induction matrix temporarily. Otherwise we end up doing "double-counting" because we would
-        // only jump "into" a pixel but never "out". At the border of the induction matrix, this would create an imbalance.
+        // If the charge carrier crossed pixel boundaries, ensure that we always calculate the induced current for both
+        // of them by extending the induction matrix temporarily. Otherwise we end up doing "double-counting" because we
+        // would only jump "into" a pixel but never "out". At the border of the induction matrix, this would create an
+        // imbalance.
         if(last_xpixel != xpixel || last_ypixel != ypixel) {
             auto last_idx = Pixel::Index(last_xpixel, last_ypixel);
             neighbors.merge(model_->getNeighbors(last_idx, distance_));
@@ -825,8 +827,9 @@ TransientPropagationModule::propagate(Event* event,
                    << Units::display(initial_time_local + runge_kutta.getTime(), "ns");
 
         for(const auto& pixel_index : neighbors) {
-            auto ramo = detector_->getWeightingPotential(static_cast<ROOT::Math::XYZPoint>(position), pixel_index);
-            auto last_ramo = detector_->getWeightingPotential(static_cast<ROOT::Math::XYZPoint>(last_position), pixel_index);
+            auto ramo = getDetector()->getWeightingPotential(static_cast<ROOT::Math::XYZPoint>(position), pixel_index);
+            auto last_ramo =
+                getDetector()->getWeightingPotential(static_cast<ROOT::Math::XYZPoint>(last_position), pixel_index);
 
             // Induced charge on electrode is q_int = q * (phi(x1) - phi(x0))
             auto induced = charge * (ramo - last_ramo) * static_cast<std::underlying_type_t<CarrierType>>(type);
@@ -835,11 +838,9 @@ TransientPropagationModule::propagate(Event* event,
                        << " q = " << Units::display(induced, "e");
 
             // Create pulse if it doesn't exist. Store induced charge in the returned pulse iterator
-            auto pixel_map_iterator = pixel_map.emplace(std::piecewise_construct,
-                                                        std::forward_as_tuple(pixel_index),
-                                                        std::forward_as_tuple(timestep_, integration_time_));
+            auto&& [iter, emplaced] = pixel_map.try_emplace(pixel_index, timestep_, integration_time_);
             try {
-                pixel_map_iterator.first->second.addCharge(induced, initial_time_local + runge_kutta.getTime());
+                iter->second.addCharge(induced, initial_time_local + runge_kutta.getTime());
             } catch(const PulseBadAllocException& e) {
                 LOG(ERROR) << e.what() << '\n'
                            << "Ignoring pulse contribution at time "
@@ -893,7 +894,7 @@ TransientPropagationModule::propagate(Event* event,
     }
 
     if(output_plots_ && !multiplication_.is<NoImpactIonization>()) {
-        auto gain = charge / initial_charge;
+        const auto gain = static_cast<double>(charge) / static_cast<double>(initial_charge);
         if(level == 0) {
             gain_primary_histo_->Fill(gain, initial_charge);
             if(type == CarrierType::ELECTRON) {
@@ -928,7 +929,7 @@ TransientPropagationModule::propagate(Event* event,
 
     // Create a new propagated charge and add it to the list
     auto local_position = static_cast<ROOT::Math::XYZPoint>(position);
-    auto global_position = detector_->getGlobalPosition(local_position);
+    auto global_position = getDetector()->getGlobalPosition(local_position);
     PropagatedCharge propagated_charge(local_position,
                                        global_position,
                                        type,

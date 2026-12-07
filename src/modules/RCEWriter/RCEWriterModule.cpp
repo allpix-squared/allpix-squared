@@ -20,7 +20,6 @@
 #include <iomanip>
 #include <ios>
 #include <limits>
-#include <math.h>
 #include <memory>
 #include <ostream>
 #include <string>
@@ -36,11 +35,11 @@
 #include "core/geometry/DetectorAssembly.hpp"
 #include "core/geometry/DetectorModel.hpp"
 #include "core/geometry/GeometryManager.hpp"
+#include "core/log/log.h"
 #include "core/messenger/Messenger.hpp"
 #include "core/messenger/delegates.h"
 #include "core/module/Event.hpp"
 #include "core/module/Module.hpp"
-#include "core/utils/log.h"
 #include "core/utils/unit.h"
 #include "objects/PixelHit.hpp"
 #include "objects/objects.h"
@@ -54,7 +53,7 @@ static double compute_model_relative_radlength(const DetectorModel& model) {
     double total = 0;
     // helper functions to add component to total length w/ logging
     auto add = [&](const char* what, double X0, double x) {
-        double const xX0 = x / X0;
+        const double xX0 = x / X0;
         LOG(DEBUG) << "  " << what << " x/X0 = " << Units::display(x, {"um", "mm", "cm"}) << "/"
                    << Units::display(X0, {"um", "mm", "cm", "m"}) << " = " << xX0;
         total += xX0;
@@ -182,9 +181,9 @@ print_device(std::ostream& os, const std::vector<std::string>& names, GeometryMa
     std::vector<sensor_type> sensor_types = list_sensor_types(names, geo_mgr, cfg_mgr);
     // reduce to unique sensor types
     std::vector<sensor_type> unique_types = sensor_types;
-    std::sort(unique_types.begin(), unique_types.end(), [](const auto& a, const auto& b) { return a.name < b.name; });
+    std::ranges::sort(unique_types, [](const auto& a, const auto& b) noexcept { return a.name < b.name; });
     unique_types.erase(
-        std::unique(unique_types.begin(), unique_types.end(), [](const auto& a, const auto& b) { return a.name == b.name; }),
+        std::ranges::unique(unique_types, [](const auto& a, const auto& b) noexcept { return a.name == b.name; }).begin(),
         unique_types.end());
 
     for(const auto& sensor_type : unique_types) {
@@ -310,13 +309,16 @@ static void write_proteus_config(const std::string& device_path,
     print_geometry(geometry_file, names, geo_mgr, cfg_mgr);
 }
 
-RCEWriterModule::RCEWriterModule(Configuration& config, Messenger* messenger, GeometryManager* geo_mgr)
-    : SequentialModule(config), messenger_(messenger), geo_mgr_(geo_mgr) {
+RCEWriterModule::RCEWriterModule(Configuration& config, Messenger* messenger, GeometryManager* geo_manager)
+    : UniqueModule(config, messenger, geo_manager) {
     // Enable multithreading of this module if multithreading is enabled
     allow_multithreading();
 
+    // Require sequential event processing
+    require_sequence(true);
+
     assert(messenger && "messenger must be non-null");
-    assert(geo_mgr && "geo_mgr must be non-null");
+    assert(geo_manager && "geo_manager must be non-null");
 
     // Bind to PixelHitMessage
     messenger_->bindMulti<PixelHitMessage>(this, MsgFlags::REQUIRED);
@@ -330,13 +332,13 @@ RCEWriterModule::RCEWriterModule(Configuration& config, Messenger* messenger, Ge
 void RCEWriterModule::initialize() {
     // We need a sorted list of names to assign monotonic, numeric ids
     std::vector<std::string> detector_names;
-    for(const auto& detector : geo_mgr_->getDetectors()) {
+    for(const auto& detector : getGeometryManager()->getDetectors()) {
         detector_names.push_back(detector->getName());
     }
-    std::sort(detector_names.begin(), detector_names.end());
+    std::ranges::sort(detector_names);
 
     // Open output data file
-    std::string const path_data = createOutputFile(config_.get<std::string>("file_name"), "root");
+    const std::string path_data = createOutputFile(config_.get<std::string>("file_name"), "root");
     output_file_ = std::make_unique<TFile>(path_data.c_str(), "RECREATE");
     output_file_->cd();
 
@@ -357,7 +359,7 @@ void RCEWriterModule::initialize() {
         LOG(TRACE) << "Sensor " << det_index << ", detector " << detector_name;
 
         // Create sensor directory
-        std::string const det_dir_name = "Plane" + std::to_string(det_index);
+        const std::string det_dir_name = "Plane" + std::to_string(det_index);
         TDirectory* detector = output_file_->mkdir(det_dir_name.c_str());
         detector->cd();
 
@@ -376,7 +378,7 @@ void RCEWriterModule::initialize() {
     // Write proteus config files
     auto device_path = createOutputFile(config_.get<std::string>("device_file"), "toml");
     auto geometry_path = createOutputFile(config_.get<std::string>("geometry_file"), "toml");
-    write_proteus_config(device_path, geometry_path, detector_names, *geo_mgr_, *getConfigManager());
+    write_proteus_config(device_path, geometry_path, detector_names, *getGeometryManager(), *getConfigManager());
 }
 
 void RCEWriterModule::run(Event* event) {

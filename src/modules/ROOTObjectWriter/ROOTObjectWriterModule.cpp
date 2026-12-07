@@ -29,12 +29,12 @@
 #include "core/config/ConfigManager.hpp"
 #include "core/config/Configuration.hpp"
 #include "core/geometry/GeometryManager.hpp"
+#include "core/log/log.h"
 #include "core/messenger/Message.hpp"
 #include "core/messenger/Messenger.hpp"
 #include "core/messenger/exceptions.h"
 #include "core/module/Event.hpp"
 #include "core/module/Module.hpp"
-#include "core/utils/log.h"
 #include "core/utils/type.h"
 #include "objects/Object.hpp"
 #include "objects/objects.h"
@@ -42,19 +42,17 @@
 
 using namespace allpix;
 
-ROOTObjectWriterModule::ROOTObjectWriterModule(Configuration& config, Messenger* messenger, GeometryManager* geo_mgr)
-    : SequentialModule(config), messenger_(messenger), geo_mgr_(geo_mgr) {
+ROOTObjectWriterModule::ROOTObjectWriterModule(Configuration& config, Messenger* messenger, GeometryManager* geo_manager)
+    : UniqueModule(config, messenger, geo_manager) {
     // Enable multithreading of this module if multithreading is enabled
     allow_multithreading();
 
-    // Bind to all messages with filter
-    messenger_->registerFilter(this, &ROOTObjectWriterModule::filter);
-
     // Waive sequence requirement if requested by user
     config_.setDefault("require_sequence", true);
-    if(!config_.get<bool>("require_sequence")) {
-        waive_sequence_requirement();
-    }
+    require_sequence(config_.get<bool>("require_sequence"));
+
+    // Bind to all messages with filter
+    messenger_->registerFilter(this, &ROOTObjectWriterModule::filter);
 }
 /**
  * @note Objects cannot be stored in smart pointers due to internal ROOT logic
@@ -129,7 +127,7 @@ bool ROOTObjectWriterModule::filter(const std::shared_ptr<BaseMessage>& message,
             return false;
         }
         const Object& first_object = object_array[0];
-        std::string const class_name = allpix::demangle(typeid(first_object).name());
+        const std::string class_name = allpix::demangle(typeid(first_object).name());
 
         // Check if this message should be kept
         if((!include_.empty() && include_.find(class_name) == include_.cend()) ||
@@ -155,7 +153,7 @@ void ROOTObjectWriterModule::run(Event* event) {
     auto object_count = TProcessID::GetObjectCount();
 
     // Fetch filtered messages
-    auto messages = messenger_->fetchFilteredMessages(this, event);
+    auto messages = Messenger::fetchFilteredMessages(this, event);
 
     // Mark objects to be stored:
     for(auto& pair : messages) {
@@ -185,20 +183,20 @@ void ROOTObjectWriterModule::run(Event* event) {
         auto object_array = message->getObjectArray();
         // object_array emptiness is checked in the filter
         const Object& first_object = object_array[0];
-        std::type_index const type_idx = typeid(first_object);
+        const std::type_index type_idx = typeid(first_object);
 
         // Create a new branch of the correct type if this message was not received before
         auto index_tuple = std::make_tuple(type_idx, detector_name, message_name);
-        if(write_list_.find(index_tuple) == write_list_.end()) {
+        if(!write_list_.contains(index_tuple)) {
 
             std::string class_name = allpix::demangle(typeid(first_object).name());
-            std::string const class_name_with_namespace = allpix::demangle(typeid(first_object).name(), true);
+            const std::string class_name_with_namespace = allpix::demangle(typeid(first_object).name(), true);
 
             // Add vector of objects to write to the write list
             write_list_[index_tuple] = new std::vector<Object*>();
             auto* addr = &write_list_[index_tuple];
 
-            auto new_tree = (trees_.find(class_name) == trees_.end());
+            auto new_tree = !trees_.contains(class_name);
             if(new_tree) {
                 // Create new tree
                 output_file_->cd();
@@ -212,8 +210,9 @@ void ROOTObjectWriterModule::run(Event* event) {
                 branch_name += message_name;
             }
 
-            trees_[class_name]->Bronch(
-                branch_name.c_str(), (std::string("std::vector<") + class_name_with_namespace + "*>").c_str(), addr);
+            trees_[class_name]->Bronch(branch_name.c_str(),
+                                       (std::string("std::vector<") + class_name_with_namespace + "*>").c_str(),
+                                       static_cast<void*>(addr));
 
             // Prefill new tree or new branch with empty records for all events that were missed since the start
             auto last_event = trees_["Event"]->GetEntries();
@@ -312,7 +311,7 @@ void ROOTObjectWriterModule::finalize() {
     // Save the detectors to the output file
     auto* detectors_dir = output_file_->mkdir("detectors");
     auto* models_dir = output_file_->mkdir("models");
-    for(auto& detector : geo_mgr_->getDetectors()) {
+    for(auto& detector : getGeometryManager()->getDetectors()) {
         detectors_dir->cd();
         LOG(TRACE) << "Writing detector configuration for: " << detector->getName();
         auto* detector_dir = detectors_dir->mkdir(detector->getName().c_str());
@@ -324,7 +323,7 @@ void ROOTObjectWriterModule::finalize() {
 
         // Store the detector model
         // NOTE We save the model for every detector separately since parameter overloading might have changed it
-        std::string const model_name = detector->getModel()->getType() + "_" + detector->getName();
+        const std::string model_name = detector->getModel()->getType() + "_" + detector->getName();
         detector_dir->WriteObject(&model_name, "type");
         models_dir->cd();
         auto* model_dir = models_dir->mkdir(model_name.c_str());

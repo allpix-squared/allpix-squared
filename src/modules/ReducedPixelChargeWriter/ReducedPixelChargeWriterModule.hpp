@@ -12,16 +12,14 @@
 
 namespace allpix {
 
-class ReducedPixelChargeWriterModule : public Module {
+class ReducedPixelChargeWriterModule : public DetectorModule {
 public:
     ReducedPixelChargeWriterModule(Configuration& config, Messenger* messenger, std::shared_ptr<Detector> detector);
-    
-	void initialize() override;
+
+    void initialize() override;
     void run(Event* event) override;
     void finalize() override;
 
-private:
-    Messenger* messenger_;
 };
 
 } // namespace allpix

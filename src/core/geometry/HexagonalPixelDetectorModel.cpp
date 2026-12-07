@@ -13,7 +13,6 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdlib>
-#include <math.h>
 #include <memory>
 #include <set>
 #include <string>
@@ -94,13 +93,12 @@ std::pair<int, int> HexagonalPixelDetectorModel::getPixelIndex(const ROOT::Math:
 bool HexagonalPixelDetectorModel::isWithinMatrix(const int x, const int y) const {
     // Check the valid pixel indices - this depends on the orientation of the axial index coordinate system with respect to
     // the cartesian local coordinate system, so we need to allow different indices depending on the hexagon orientation:
-    if(pixel_type_ == Pixel::Type::HEXAGON_POINTY) {
-        return y >= 0 && y < static_cast<int>(number_of_pixels_.y()) && x >= 0 - y / 2 &&
-               x < static_cast<int>(number_of_pixels_.x()) - y / 2;
-    }
+    const auto in_range = [](const int index, const auto size) { return index >= 0 && std::cmp_less(index, size); };
 
-    return !(x < 0 || x >= static_cast<int>(number_of_pixels_.x()) || y < 0 - x / 2 ||
-             y >= static_cast<int>(number_of_pixels_.y()) - x / 2);
+    if(pixel_type_ == Pixel::Type::HEXAGON_POINTY) {
+        return in_range(y, number_of_pixels_.y()) && in_range(x + (y / 2), number_of_pixels_.x());
+    }
+    return in_range(x, number_of_pixels_.x()) && in_range(y + (x / 2), number_of_pixels_.y());
 }
 
 bool HexagonalPixelDetectorModel::isWithinMatrix(const Pixel::Index& pixel_index) const {
@@ -125,8 +123,8 @@ ROOT::Math::XYZVector HexagonalPixelDetectorModel::getMatrixSize() const {
 std::set<Pixel::Index> HexagonalPixelDetectorModel::getPixels() const {
     std::set<Pixel::Index> pixels;
 
-    for(int x = -static_cast<int>(number_of_pixels_.y() / 2); x < static_cast<int>(number_of_pixels_.x()); x++) {
-        for(int y = -static_cast<int>(number_of_pixels_.x() / 2); y < static_cast<int>(number_of_pixels_.y()); y++) {
+    for(int x = -static_cast<int>(number_of_pixels_.y() / 2); std::cmp_less(x, number_of_pixels_.x()); x++) {
+        for(int y = -static_cast<int>(number_of_pixels_.x() / 2); std::cmp_less(y, number_of_pixels_.y()); y++) {
             if(isWithinMatrix(x, y)) {
                 pixels.insert({x, y});
             }
@@ -160,9 +158,9 @@ std::pair<int, int> HexagonalPixelDetectorModel::round_to_nearest_hex(double x, 
     auto q = static_cast<int>(std::lround(x));
     auto r = static_cast<int>(std::lround(y));
     auto s = static_cast<int>(std::lround(-x - y));
-    double const q_diff = std::abs(q - x);
-    double const r_diff = std::abs(r - y);
-    double const s_diff = std::abs(s - (-x - y));
+    const double q_diff = std::abs(q - x);
+    const double r_diff = std::abs(r - y);
+    const double s_diff = std::abs(s - (-x - y));
     if(q_diff > r_diff and q_diff > s_diff) {
         q = -r - s;
     } else if(r_diff > s_diff) {

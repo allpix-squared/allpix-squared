@@ -24,17 +24,19 @@
 #include <TDirectory.h>
 
 #include "core/config/Configuration.hpp"
+#include "core/config/exceptions.h"
 #include "core/geometry/Detector.hpp"
+#include "core/log/LoggerManager.hpp"
+#include "core/log/log.h"
 #include "core/messenger/Messenger.hpp"
 #include "core/messenger/delegates.h"
 #include "core/module/exceptions.h"
-#include "core/utils/log.h"
 
 using namespace allpix;
 
-Module::Module(Configuration& config) : Module(config, nullptr) {}
-Module::Module(Configuration& config, std::shared_ptr<Detector> detector)
-    : config_(config), detector_(std::move(detector)) {}
+Module::Module(Configuration& config, Messenger* messenger)
+    : config_(config), logger_(generate_logger(config)), messenger_(messenger) {}
+
 /**
  * @note The remove_delegate can throw in theory, but this should never happen in practice
  */
@@ -45,7 +47,7 @@ Module::~Module() {
             delegate.first->remove_delegate(delegate.second);
         }
     } catch(std::out_of_range&) {
-        LOG(FATAL) << "Internal fault, cannot delete bound message (should never happen)";
+        LOG(ERROR) << "Internal fault, cannot delete bound message (should never happen)";
         std::abort();
     }
 }
@@ -94,10 +96,9 @@ Module::createOutputFile(const std::string& pathname, const std::string& extensi
 #ifdef __APPLE__ // Fix compiling error caused by Xcode iterator legacy
             auto path_it_v = std::vector<std::string>(path.begin(), path.end());
             auto file_it_v = std::vector<std::string>(file.begin(), file.end());
-            const auto is_outside =
-                std::search(path_it_v.begin(), path_it_v.end(), file_it_v.begin(), file_it_v.end()) == path_it_v.end();
+            const auto is_outside = std::ranges::search(path_it_v, file_it_v).begin() == path_it_v.end();
 #else
-            const auto is_outside = std::search(path.begin(), path.end(), file.begin(), file.end()) == path.end();
+            const auto is_outside = std::ranges::search(path, file).begin() == path.end();
 #endif
             if(is_outside) {
                 LOG(WARNING) << "Storing file at requested absolute location " << path
@@ -126,7 +127,7 @@ Module::createOutputFile(const std::string& pathname, const std::string& extensi
         }
 
         // Open the file to check if it can be accessed
-        std::fstream const file_stream(file, std::ios_base::out | std::ios_base::app);
+        const std::fstream file_stream(file, std::ios_base::out | std::ios_base::app);
         if(!file_stream.good()) {
             throw ModuleError("File " + file.string() + " not accessible");
         }
@@ -182,11 +183,30 @@ void Module::set_histogram_manager(HistogramManager* histogram_manager) {
 }
 
 void Module::add_delegate(Messenger* messenger, BaseDelegate* delegate) { delegates_.emplace_back(messenger, delegate); }
-bool Module::check_delegates(Messenger* messenger, Event* event) {
+bool Module::check_delegates(Messenger* /*messenger*/, Event* event) {
     // Return false if any delegate is not satisfied
-    return std::all_of(delegates_.cbegin(), delegates_.cend(), [messenger, event](auto& delegate) {
-        return !delegate.second->isRequired() || messenger->isSatisfied(delegate.second, event);
+    return std::ranges::all_of(delegates_, [event](const auto& delegate) {
+        return !delegate.second->isRequired() || Messenger::isSatisfied(delegate.second, event);
     });
 }
 
-void SequentialModule::waive_sequence_requirement(bool waive) { sequence_required_ = !waive; }
+std::string Module::module_unique_name(const Configuration& config) {
+    auto identifier = config.get<std::string>("identifier", std::string());
+    return identifier.empty() ? config.getName() : config.getName() + ":" + identifier;
+}
+
+Logger& Module::generate_logger(const Configuration& config) {
+    auto& manager = LoggerManager::getInstance();
+
+    auto level = manager.getDefault().getLevel();
+    if(config.has("log_level")) {
+        auto log_level_string = config.get<std::string>("log_level");
+        try {
+            level = Log::getLevelFromString(log_level_string);
+        } catch(std::invalid_argument& e) {
+            throw InvalidValueError(config, "log_level", e.what());
+        }
+    }
+
+    return manager.getLogger(module_unique_name(config), level);
+}

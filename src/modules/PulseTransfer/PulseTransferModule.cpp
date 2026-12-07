@@ -33,10 +33,10 @@
 #include "core/config/Configuration.hpp"
 #include "core/geometry/Detector.hpp"
 #include "core/geometry/DetectorField.hpp"
+#include "core/log/log.h"
 #include "core/messenger/delegates.h"
 #include "core/module/Event.hpp"
 #include "core/module/exceptions.h"
-#include "core/utils/log.h"
 #include "core/utils/unit.h"
 #include "objects/Pixel.hpp"
 #include "objects/PixelCharge.hpp"
@@ -49,7 +49,7 @@
 using namespace allpix;
 
 PulseTransferModule::PulseTransferModule(Configuration& config, Messenger* messenger, std::shared_ptr<Detector> detector)
-    : Module(config, detector), messenger_(messenger), detector_(std::move(detector)) {
+    : DetectorModule(config, messenger, std::move(detector)) {
 
     // Set default value for config variables
     config_.setDefault("max_depth_distance", Units::get(5.0, "um"));
@@ -89,7 +89,7 @@ void PulseTransferModule::initialize() {
         LOG(TRACE) << "Creating output plots";
 
         // Plot axis are in kilo electrons - convert from framework units!
-        int const maximum = static_cast<int>(Units::convert(config_.get<int>("output_plots_scale"), "ke"));
+        const int maximum = static_cast<int>(Units::convert(config_.get<int>("output_plots_scale"), "ke"));
         auto nbins = config_.get<int>("output_plots_bins");
 
         // Create histograms if needed
@@ -136,12 +136,12 @@ void PulseTransferModule::run(Event* event) {
             continue;
         }
 
-        auto pulses = propagated_charge.getPulses();
+        const auto& pulses = propagated_charge.getPulses();
 
         if(pulses.empty()) {
             LOG_ONCE(INFO) << "No pulse information available - producing pseudo-pulse from arrival time of charge carriers";
 
-            auto model = detector_->getModel();
+            auto model = getDetector()->getModel();
             auto position = propagated_charge.getLocalPosition();
 
             if(collect_from_implant_) {
@@ -152,7 +152,7 @@ void PulseTransferModule::run(Event* event) {
                             "collect_from_implant",
                             "Detector model does not have implants defined, but collection requested from implants");
                     }
-                    if(detector_->getElectricFieldType() == FieldType::LINEAR) {
+                    if(getDetector()->getElectricFieldType() == FieldType::LINEAR) {
                         throw ModuleError(
                             "Charge collection from implant region should not be used with linear electric fields.");
                     }
@@ -178,14 +178,14 @@ void PulseTransferModule::run(Event* event) {
             auto [xpixel, ypixel] = model->getPixelIndex(position);
 
             // Ignore if out of pixel grid
-            if(!detector_->getModel()->isWithinMatrix(xpixel, ypixel)) {
+            if(!getDetector()->getModel()->isWithinMatrix(xpixel, ypixel)) {
                 LOG(TRACE) << "Skipping set of " << propagated_charge.getCharge() << " propagated charges at "
                            << Units::display(propagated_charge.getLocalPosition(), {"mm", "um"})
                            << " because their nearest pixel (" << xpixel << "," << ypixel << ") is outside the grid";
                 continue;
             }
 
-            Pixel::Index const pixel_index(xpixel, ypixel);
+            const Pixel::Index pixel_index(xpixel, ypixel);
 
             // Generate pseudo-pulse:
             Pulse pulse(timestep_);
@@ -206,7 +206,7 @@ void PulseTransferModule::run(Event* event) {
             LOG_ONCE(INFO) << "Pulses available - settings \"timestep\", \"max_depth_distance\" and "
                               "\"collect_from_implant\" have no effect";
 
-            for(auto& [pixel_index, pulse] : pulses) {
+            for(const auto& [pixel_index, pulse] : pulses) {
                 // Accumulate all pulses from input message data:
                 pixel_pulse_map[pixel_index] += pulse;
 
@@ -248,34 +248,34 @@ void PulseTransferModule::run(Event* event) {
         }
 
         // Store the pulse:
-        std::vector<const PropagatedCharge*> const pixel_charge_vec(pixel_charge_map[index].begin(),
+        const std::vector<const PropagatedCharge*> pixel_charge_vec(pixel_charge_map[index].begin(),
                                                                     pixel_charge_map[index].end());
         LOG(DEBUG) << "Charge on pixel " << index << " has " << pixel_charge_vec.size() << " ancestors";
-        pixel_charges.emplace_back(detector_->getPixel(index), std::move(pulse), std::move(pixel_charge_vec));
+        pixel_charges.emplace_back(getDetector()->getPixel(index), std::move(pulse), pixel_charge_vec);
     }
 
     if(output_pulsegraphs_) {
-        std::string const name = "chargemap_ev" + std::to_string(event->number);
-        auto size = detector_->getModel()->getNPixels();
-        std::string const title =
+        const std::string name = "chargemap_ev" + std::to_string(event->number);
+        auto size = getDetector()->getModel()->getNPixels();
+        const std::string title =
             "Map of accumulated induced charge in event " + std::to_string(event->number) + ";x (pixels);y (pixels);charge";
-        auto* charge_map = new TH2D(name.c_str(),
-                                    title.c_str(),
-                                    static_cast<int>(size.x()),
-                                    -0.5,
-                                    static_cast<int>(size.x()) - 0.5,
-                                    static_cast<int>(size.y()),
-                                    -0.5,
-                                    static_cast<int>(size.y()) - 0.5);
+        TH2D charge_map(name.c_str(),
+                        title.c_str(),
+                        static_cast<int>(size.x()),
+                        -0.5,
+                        static_cast<int>(size.x()) - 0.5,
+                        static_cast<int>(size.y()),
+                        -0.5,
+                        static_cast<int>(size.y()) - 0.5);
 
         for(auto& [index, pulse] : pixel_pulse_map) {
-            charge_map->Fill(index.x(), index.y(), pulse.getCharge());
+            charge_map.Fill(index.x(), index.y(), pulse.getCharge());
         }
-        getROOTDirectory()->WriteTObject(charge_map, name.c_str());
+        getROOTDirectory()->WriteTObject(&charge_map, name.c_str());
     }
 
     // Create a new message with pixel pulses and dispatch:
-    auto pixel_charge_message = std::make_shared<PixelChargeMessage>(std::move(pixel_charges), detector_);
+    auto pixel_charge_message = std::make_shared<PixelChargeMessage>(std::move(pixel_charges), getDetector());
     messenger_->dispatchMessage(this, pixel_charge_message, event);
 
     // Fill pixel charge histogram
@@ -294,49 +294,49 @@ void PulseTransferModule::create_pulsegraphs(uint64_t event_num, const Pixel::In
     // Generate x-axis:
     std::vector<double> time(pulse.size());
     // clang-format off
-    std::generate(time.begin(), time.end(), [n = 0.0, step]() mutable { auto now = n; n += step; return now; });
+    std::ranges::generate(time, [n = 0.0, step]() mutable noexcept { auto now = n; n += step; return now; });
     // clang-format on
 
     std::string name =
         "pulse_ev" + std::to_string(event_num) + "_px" + std::to_string(index.x()) + "-" + std::to_string(index.y());
-    auto* pulse_graph = new TGraph(static_cast<int>(pulse.size()), time.data(), pulse.data());
-    pulse_graph->GetXaxis()->SetTitle("t [ns]");
-    pulse_graph->GetYaxis()->SetTitle("Q_{ind} [e]");
-    pulse_graph->SetTitle(("Induced charge per unit step time in pixel (" + std::to_string(index.x()) + "," +
-                           std::to_string(index.y()) + "), Q_{tot} = " + Units::display(pulse.getCharge(), {"e", "ke"}) +
-                           " (" + Units::display(pulse.getCharge(), "fC") + ")")
-                              .c_str());
-    getROOTDirectory()->WriteTObject(pulse_graph, name.c_str());
+    TGraph pulse_graph(static_cast<int>(pulse.size()), time.data(), pulse.data());
+    pulse_graph.GetXaxis()->SetTitle("t [ns]");
+    pulse_graph.GetYaxis()->SetTitle("Q_{ind} [e]");
+    pulse_graph.SetTitle(("Induced charge per unit step time in pixel (" + std::to_string(index.x()) + "," +
+                          std::to_string(index.y()) + "), Q_{tot} = " + Units::display(pulse.getCharge(), {"e", "ke"}) +
+                          " (" + Units::display(pulse.getCharge(), "fC") + ")")
+                             .c_str());
+    getROOTDirectory()->WriteTObject(&pulse_graph, name.c_str());
 
     auto abs_vec = pulse;
-    std::for_each(abs_vec.begin(), abs_vec.end(), [](auto& bin) { bin = std::fabs(bin); });
+    std::ranges::for_each(abs_vec, [](auto& bin) noexcept { bin = std::fabs(bin); });
     name = "pulse_abs_ev" + std::to_string(event_num) + "_px" + std::to_string(index.x()) + "-" + std::to_string(index.y());
-    auto* pulse_abs_graph = new TGraph(static_cast<int>(abs_vec.size()), time.data(), abs_vec.data());
-    pulse_abs_graph->GetXaxis()->SetTitle("t [ns]");
-    pulse_abs_graph->GetYaxis()->SetTitle("|Q_{ind}| [e]");
-    pulse_abs_graph->SetTitle(("Absolute induced charge per unit step time in pixel (" + std::to_string(index.x()) + "," +
-                               std::to_string(index.y()) +
-                               "), |Q_{tot}| = " + Units::display(pulse.getCharge(), {"e", "ke"}) + " (" +
-                               Units::display(pulse.getCharge(), "fC") + ")")
-                                  .c_str());
-    getROOTDirectory()->WriteTObject(pulse_abs_graph, name.c_str());
+    TGraph pulse_abs_graph(static_cast<int>(abs_vec.size()), time.data(), abs_vec.data());
+    pulse_abs_graph.GetXaxis()->SetTitle("t [ns]");
+    pulse_abs_graph.GetYaxis()->SetTitle("|Q_{ind}| [e]");
+    pulse_abs_graph.SetTitle(("Absolute induced charge per unit step time in pixel (" + std::to_string(index.x()) + "," +
+                              std::to_string(index.y()) +
+                              "), |Q_{tot}| = " + Units::display(pulse.getCharge(), {"e", "ke"}) + " (" +
+                              Units::display(pulse.getCharge(), "fC") + ")")
+                                 .c_str());
+    getROOTDirectory()->WriteTObject(&pulse_abs_graph, name.c_str());
 
     auto current_vec = pulse;
     // Convert charge bins to current in uA
-    std::for_each(current_vec.begin(), current_vec.end(), [step](auto& bin) {
+    std::ranges::for_each(current_vec, [step](auto& bin) {
         bin = static_cast<double>(Units::convert(bin, "fC") / Units::convert(step, "ns"));
     });
 
     // Generate graphs of induced current over time:
     name = "current_ev" + std::to_string(event_num) + "_px" + std::to_string(index.x()) + "-" + std::to_string(index.y());
-    auto* current_graph = new TGraph(static_cast<int>(current_vec.size()), time.data(), current_vec.data());
-    current_graph->GetXaxis()->SetTitle("t [ns]");
-    current_graph->GetYaxis()->SetTitle("I_{ind} [uA]");
-    current_graph->SetTitle(("Induced current in pixel (" + std::to_string(index.x()) + "," + std::to_string(index.y()) +
-                             "), Q_{tot} = " + Units::display(pulse.getCharge(), {"e", "ke"}) + " (" +
-                             Units::display(pulse.getCharge(), "fC") + ")")
-                                .c_str());
-    getROOTDirectory()->WriteTObject(current_graph, name.c_str());
+    TGraph current_graph(static_cast<int>(current_vec.size()), time.data(), current_vec.data());
+    current_graph.GetXaxis()->SetTitle("t [ns]");
+    current_graph.GetYaxis()->SetTitle("I_{ind} [uA]");
+    current_graph.SetTitle(("Induced current in pixel (" + std::to_string(index.x()) + "," + std::to_string(index.y()) +
+                            "), Q_{tot} = " + Units::display(pulse.getCharge(), {"e", "ke"}) + " (" +
+                            Units::display(pulse.getCharge(), "fC") + ")")
+                               .c_str());
+    getROOTDirectory()->WriteTObject(&current_graph, name.c_str());
 
     // Generate graphs of integrated charge over time:
     std::vector<double> charge_vec;
@@ -347,12 +347,12 @@ void PulseTransferModule::create_pulsegraphs(uint64_t event_num, const Pixel::In
     }
 
     name = "charge_ev" + std::to_string(event_num) + "_px" + std::to_string(index.x()) + "-" + std::to_string(index.y());
-    auto* charge_graph = new TGraph(static_cast<int>(charge_vec.size()), time.data(), charge_vec.data());
-    charge_graph->GetXaxis()->SetTitle("t [ns]");
-    charge_graph->GetYaxis()->SetTitle("Q_{tot} [e]");
-    charge_graph->SetTitle(("Accumulated induced charge in pixel (" + std::to_string(index.x()) + "," +
-                            std::to_string(index.y()) + "), Q_{tot} = " + Units::display(pulse.getCharge(), {"e", "ke"}) +
-                            " (" + Units::display(pulse.getCharge(), "fC") + ")")
-                               .c_str());
-    getROOTDirectory()->WriteTObject(charge_graph, name.c_str());
+    TGraph charge_graph(static_cast<int>(charge_vec.size()), time.data(), charge_vec.data());
+    charge_graph.GetXaxis()->SetTitle("t [ns]");
+    charge_graph.GetYaxis()->SetTitle("Q_{tot} [e]");
+    charge_graph.SetTitle(("Accumulated induced charge in pixel (" + std::to_string(index.x()) + "," +
+                           std::to_string(index.y()) + "), Q_{tot} = " + Units::display(pulse.getCharge(), {"e", "ke"}) +
+                           " (" + Units::display(pulse.getCharge(), "fC") + ")")
+                              .c_str());
+    getROOTDirectory()->WriteTObject(&charge_graph, name.c_str());
 }

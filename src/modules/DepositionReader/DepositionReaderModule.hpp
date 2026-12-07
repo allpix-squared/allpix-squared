@@ -38,7 +38,7 @@ namespace allpix {
      * individual events with a list of energy deposits at specific position given in local coordinates of the respective
      * detector.
      */
-    class DepositionReaderModule : public SequentialModule {
+    class DepositionReaderModule : public UniqueModule {
 
         /**
          * @brief Different implemented file models
@@ -64,13 +64,12 @@ namespace allpix {
 
         /**
          * @brief Read the deposited energy for a given event and create a corresponding DepositedCharge message
+         * @param event Pointer to the event the module is running
          */
-        void run(Event*) override;
+        void run(Event* event) override;
 
     private:
         // General module members
-        GeometryManager* geo_manager_;
-        Messenger* messenger_;
 
         // File containing the input data
         std::unique_ptr<std::ifstream> input_file_;
@@ -78,7 +77,7 @@ namespace allpix {
 
         // Helper to create and check tree branches
         template <typename T> void create_tree_reader(std::shared_ptr<T>& branch_ptr, const std::string& name);
-        template <typename T> void check_tree_reader(std::shared_ptr<T> branch_ptr);
+        template <typename T> void check_tree_reader(const std::shared_ptr<T>& branch_ptr);
 
         // Set up branches:
         std::shared_ptr<TTreeReader> tree_reader_;

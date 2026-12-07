@@ -41,7 +41,22 @@ namespace allpix {
         /**
          * @brief Generate the particle for every event
          */
-        void GeneratePrimaries(G4Event*) override;
+        void GeneratePrimaries(G4Event* event) override;
+
+        /**
+         * @brief Default destructor
+         */
+        ~CosmicsGeneratorActionG4() override = default;
+
+        /// @{
+        /**
+         * @brief Copying or moving is not allowed, the configuration is held by reference
+         */
+        CosmicsGeneratorActionG4(const CosmicsGeneratorActionG4&) = delete;
+        CosmicsGeneratorActionG4& operator=(const CosmicsGeneratorActionG4&) = delete;
+        CosmicsGeneratorActionG4(CosmicsGeneratorActionG4&&) = delete;
+        CosmicsGeneratorActionG4& operator=(CosmicsGeneratorActionG4&&) = delete;
+        /// @}
 
     private:
         std::unique_ptr<G4ParticleGun> particle_gun_;
@@ -53,7 +68,7 @@ namespace allpix {
 
     class GeneratorActionInitializationMaster {
     public:
-        explicit GeneratorActionInitializationMaster(const Configuration&) {};
+        explicit GeneratorActionInitializationMaster(const Configuration& /*config*/) {};
     };
 } // namespace allpix
 

@@ -31,8 +31,7 @@ namespace allpix {
     /**
      * The Magic Enum library is used for conversion between string and enum type
      */
-    template <typename T>
-    typename std::enable_if_t<std::is_enum_v<T>, T> from_string_impl(std::string str, type_tag<T> /*unused*/) {
+    template <typename T> std::enable_if_t<std::is_enum_v<T>, T> from_string_impl(std::string str, type_tag<T> /*unused*/) {
         str = from_string_impl(str, type_tag<std::string>());
 
         auto val = enum_cast<T>(str, true);
@@ -42,10 +41,10 @@ namespace allpix {
 
         // Generate list of available values for the exception:
         auto v = enum_names<T>();
-        std::string vstr = std::accumulate(v.begin(), v.end(), std::string(), [](auto a, auto s) {
-            return a + (a.empty() ? "" : ", ") + std::string(s.data());
+        std::string vstr = std::accumulate(v.begin(), v.end(), std::string(), [](const auto& a, const auto& s) {
+            return a + (a.empty() ? "" : ", ") + std::string(s);
         });
-        std::transform(vstr.begin(), vstr.end(), vstr.begin(), ::tolower);
+        std::ranges::transform(vstr, vstr.begin(), ::tolower);
         throw std::invalid_argument("invalid value, possible values are: " + vstr);
     }
 
@@ -54,7 +53,7 @@ namespace allpix {
      * standard framework unit.
      */
     template <typename T>
-    typename std::enable_if_t<std::is_arithmetic_v<T>, T> from_string_impl(std::string str, type_tag<T> /*unused*/) {
+    std::enable_if_t<std::is_arithmetic_v<T>, T> from_string_impl(std::string str, type_tag<T> /*unused*/) {
         str = from_string_helper(str);
 
         // Find an optional set of units
@@ -90,18 +89,16 @@ namespace allpix {
      */
     template <typename T> std::string to_string(const T& inp) {
         // Use tag dispatch to select the correct implementation
-        return to_string_impl(inp, empty_tag());
+        return to_string_impl(inp, empty_tag()); // NOLINT(cppcoreguidelines-pro-bounds-array-to-pointer-decay)
     }
 
-    template <typename T, std::enable_if_t<std::is_arithmetic_v<T>, bool>>
-    std::string to_string_impl(T inp, empty_tag /*unused*/) {
+    template <typename T> requires std::is_arithmetic_v<T> std::string to_string_impl(T inp, empty_tag /*unused*/) {
         std::ostringstream out;
         out << inp;
         return out.str();
     }
 
-    template <typename T, std::enable_if_t<std::is_enum_v<T>, bool>>
-    std::string to_string_impl(T inp, empty_tag /*unused*/) {
+    template <typename T> requires std::is_enum_v<T> std::string to_string_impl(T inp, empty_tag /*unused*/) {
         return allpix::transform(enum_name(inp), ::tolower);
     }
 
@@ -136,5 +133,30 @@ namespace allpix {
         auto output = str;
         std::transform(output.begin(), output.end(), output.begin(), op);
         return output;
+    }
+
+    /**
+     * Defined here rather than in unit.tpp to avoid a circular include between text.h and unit.h
+     */
+    template <typename T> std::string Units::display(const T& inp, std::initializer_list<std::string> units) {
+        auto split = allpix::split<Units::UnitType>(allpix::to_string(inp));
+
+        std::string ret_str;
+        if(split.size() > 1) {
+            ret_str += "(";
+        }
+
+        for(auto& element : split) {
+            ret_str += Units::display(element, units);
+            ret_str += ",";
+        }
+
+        if(split.size() > 1) {
+            ret_str[ret_str.size() - 1] = ')';
+        } else {
+            ret_str.pop_back();
+        }
+
+        return ret_str;
     }
 } // namespace allpix

@@ -43,7 +43,7 @@ namespace allpix {
      * The cross hit created in the neighboring pixels keeps the history, saving from where the original charge came from.
      */
 
-    class CapacitiveTransferModule : public Module {
+    class CapacitiveTransferModule : public DetectorModule {
     public:
         /**
          * @brief Constructor for this detector-specific module
@@ -60,8 +60,9 @@ namespace allpix {
 
         /**
          * @brief Transfer the propagated charges to the pixels and its neighbors
+         * @param event Pointer to the event the module is running
          */
-        void run(Event*) override;
+        void run(Event* event) override;
 
         /**
          * @brief Display statistical summary
@@ -70,9 +71,7 @@ namespace allpix {
 
     private:
         // Configuration config_;
-        Messenger* messenger_;
-        std::shared_ptr<Detector> detector_;
-        std::shared_ptr<DetectorModel> model_;
+        std::shared_ptr<const DetectorModel> model_;
 
         // Statistical information
         std::atomic<unsigned int> total_transferred_charges_;
@@ -91,14 +90,14 @@ namespace allpix {
         bool flip_odd_rows_{};
         bool flip_odd_cols_{};
 
-        void getCapacitanceScan(TFile* root_file);
+        void get_capacitance_scan(TFile* root_file);
         std::array<TGraph*, 9> capacitances_{};
 
         Eigen::Hyperplane<double, 3> plane_;
 
-        Histogram<TH2D> coupling_map;
-        Histogram<TH2D> gap_map;
-        Histogram<TH2D> capacitance_map;
-        Histogram<TH2D> relative_capacitance_map;
+        Histogram<TH2D> coupling_map_;
+        Histogram<TH2D> gap_map_;
+        Histogram<TH2D> capacitance_map_;
+        Histogram<TH2D> relative_capacitance_map_;
     };
 } // namespace allpix

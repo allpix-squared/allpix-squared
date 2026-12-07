@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
@@ -23,25 +24,24 @@
 #include <memory>
 #include <regex>
 #include <sstream>
-#include <stdlib.h>
 #include <string>
 #include <utility>
 
 #include "core/config/Configuration.hpp"
 #include "core/geometry/Detector.hpp"
+#include "core/log/log.h"
 #include "core/messenger/Messenger.hpp"
 #include "core/messenger/delegates.h"
 #include "core/module/Event.hpp"
 #include "core/module/Module.hpp"
 #include "core/module/exceptions.h"
-#include "core/utils/log.h"
 #include "core/utils/unit.h"
 #include "objects/PixelCharge.hpp"
 
 using namespace allpix;
 
 NetlistWriterModule::NetlistWriterModule(Configuration& config, Messenger* messenger, std::shared_ptr<Detector> detector)
-    : Module(config, detector), detector_(std::move(detector)), messenger_(messenger) {
+    : DetectorModule(config, messenger, std::move(detector)) {
 
     // Enable multithreading of this module if multithreading is enabled
     allow_multithreading();
@@ -114,9 +114,8 @@ void NetlistWriterModule::initialize() {
             source_line_number_ = line_number;
 
             // regex for the ISOURCE line
-            std::regex source_regex;
-            (target_ == Target::SPECTRE) ? source_regex = (R"(^\S+\s+\((\S+)\s+(\S+)\).*)")
-                                         : source_regex = (R"(^\S+\s+(\S+)\s+(\S+))");
+            const std::regex source_regex(target_ == Target::SPECTRE ? R"(^\S+\s+\((\S+)\s+(\S+)\).*)"
+                                                                     : R"(^\S+\s+(\S+)\s+(\S+))");
             std::smatch connection_match;
             if(std::regex_search(line, connection_match, source_regex)) {
                 LOG(INFO) << "Found connections in netlist template: " << connection_match[0];
@@ -136,15 +135,14 @@ void NetlistWriterModule::initialize() {
             subckt_line_number_ = line_number;
 
             // regex for the SUBCKT line
-            std::regex subckt_regex;
-            (target_ == Target::SPECTRE) ? subckt_regex = (R"(^(\w+)\s+\((.+)\)\s+(\w+))")
-                                         : subckt_regex = (R"(^(\S+)\s+(.*?)\s+(\S+)$)");
+            const std::regex subckt_regex(target_ == Target::SPECTRE ? R"(^(\w+)\s+\((.+)\)\s+(\w+))"
+                                                                     : R"(^(\S+)\s+(.*?)\s+(\S+)$)");
             std::smatch connection_match;
 
             if(std::regex_search(line, connection_match, subckt_regex)) {
 
-                std::string const circuit_instance = connection_match[1].str();
-                std::string const nets = connection_match[2].str();
+                const std::string circuit_instance = connection_match[1].str();
+                const std::string nets = connection_match[2].str();
                 subckt_name_ = connection_match[3].str();
 
                 LOG(INFO) << "Circuit instance name: " << circuit_instance;
@@ -208,7 +206,7 @@ void NetlistWriterModule::run(Event* event) {
             LOG(DEBUG) << "Received pixel " << index << ", charge " << Units::display(inputcharge, "e");
 
             // Get pixel address
-            auto detector_model = detector_->getModel();
+            auto detector_model = getDetector()->getModel();
             auto idx = std::to_string(index.x() * static_cast<int>(detector_model->getNPixels().Y()) + index.y());
 
             if(target_ == Target::SPECTRE) {
@@ -250,7 +248,7 @@ void NetlistWriterModule::run(Event* event) {
 
                 for(auto bin = pulse.begin(); bin != pulse.end(); ++bin) {
                     auto time = Units::convert(step, "s") * static_cast<double>(std::distance(pulse.begin(), bin));
-                    double const current_bin = *bin / step;
+                    const double current_bin = *bin / step;
                     auto current = Units::convert(current_bin, "nC");
 
                     file << std::setprecision(15) << time << " " << current << (bin < pulse.end() - 1 ? " " : "");
@@ -277,7 +275,7 @@ void NetlistWriterModule::run(Event* event) {
 
             // Select whether the net needs to be iterated or not
             for(const auto& net : net_list_) {
-                if(common_nets_.find(net) != common_nets_.end()) {
+                if(common_nets_.contains(net)) {
                     // must NOT be iterated !
                     file << net << " ";
                 } else {
@@ -340,7 +338,7 @@ void NetlistWriterModule::run(Event* event) {
 
         // Log messages according to the electrical simulation execution
         if(WIFEXITED(retval)) {
-            int const exit_code = WEXITSTATUS(retval);
+            const int exit_code = WEXITSTATUS(retval);
             if(exit_code == 0) {
                 LOG(INFO) << "Command executed normally. \n";
             } else {

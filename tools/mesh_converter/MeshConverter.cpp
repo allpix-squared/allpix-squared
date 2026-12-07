@@ -22,7 +22,6 @@
 #include <future>
 #include <iostream>
 #include <memory>
-#include <signal.h>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -35,8 +34,9 @@
 #include "core/config/Configuration.hpp"
 #include "core/config/FileParser.hpp"
 #include "core/config/exceptions.h"
+#include "core/log/log.h"
 #include "core/module/ThreadPool.hpp"
-#include "core/utils/log.h"
+#include "core/utils/env.h"
 #include "core/utils/unit.h"
 #include "tools/ROOT.h"
 #include "tools/field_parser.h"
@@ -53,16 +53,16 @@ using allpix::Log;
 using allpix::ThreadPool;
 using allpix::Units;
 
-void interrupt_handler(int /*unused*/);
-
-/**
- * @brief Handle termination request (CTRL+C)
- */
-void interrupt_handler(int /*unused*/) {
-    LOG(STATUS) << "Interrupted! Aborting conversion...";
-    Log::finish();
-    std::quick_exit(0);
-}
+namespace {
+    /**
+     * @brief Handle termination request (CTRL+C)
+     */
+    void interrupt_handler(int /*unused*/) {
+        LOG(STATUS) << "Interrupted! Aborting conversion...";
+        Log::finish();
+        std::quick_exit(0);
+    }
+} // namespace
 
 int main(int argc, char** argv) {
     using XYZVectorUInt = DisplacementVector3D<Cartesian3D<unsigned int>>;
@@ -76,11 +76,14 @@ int main(int argc, char** argv) {
     allpix::register_units();
 
     // Add stream and set default logging level
-    Log::addStream(std::cout);
+    const auto no_color = allpix::getenv("NO_COLOR");
+    allpix::LoggerManager::getInstance().addStream(
+        std::cout, no_color.has_value() ? allpix::SinkStyle::PLAIN : allpix::SinkStyle::COLOR);
 
     // Install abort handler (CTRL+\) and interrupt handler (CTRL+C)
-    std::signal(SIGQUIT, interrupt_handler);
-    std::signal(SIGINT, interrupt_handler);
+    if(std::signal(SIGQUIT, interrupt_handler) == SIG_ERR || std::signal(SIGINT, interrupt_handler) == SIG_ERR) {
+        LOG(WARNING) << "Could not install signal handlers";
+    }
 
     // If no arguments are provided, print the help:
     bool print_help = false;
@@ -100,8 +103,8 @@ int main(int argc, char** argv) {
             print_help = true;
         } else if(strcmp(argv[i], "-v") == 0 && (i + 1 < argc)) {
             try {
-                auto log_level = Log::getLevelFromString(std::string(argv[++i]));
-                Log::setReportingLevel(log_level);
+                const auto log_level = Log::getLevelFromString(std::string(argv[++i]));
+                allpix::LoggerManager::getInstance().setGlobalLevel(log_level);
             } catch(std::invalid_argument& e) {
                 LOG(ERROR) << "Invalid verbosity level \"" << std::string(argv[i]) << "\", ignoring overwrite";
                 return_code = 1;
@@ -162,11 +165,11 @@ int main(int argc, char** argv) {
     if(!log_file_name.empty()) {
         log_file.open(log_file_name, std::ios_base::out | std::ios_base::trunc);
         if(!log_file.good()) {
-            LOG(FATAL) << "Cannot write to provided log file! Check if permissions are sufficient.";
+            LOG(ERROR) << "Cannot write to provided log file! Check if permissions are sufficient.";
             Log::finish();
             return 1;
         }
-        Log::addStream(log_file);
+        allpix::LoggerManager::getInstance().addStream(log_file, allpix::SinkStyle::PLAIN);
     }
 
     try {
@@ -174,18 +177,16 @@ int main(int argc, char** argv) {
         const auto stack = allpix::FileParser::getStack(file, conf_file_name);
         const auto config = stack.getHeaderConfiguration();
 
-        auto log_level = Log::getReportingLevel();
-        if(log_level == allpix::LogLevel::NONE) {
-            auto log_level_string = config.get<std::string>("log_level", "INFO");
-            std::transform(log_level_string.begin(), log_level_string.end(), log_level_string.begin(), ::toupper);
+        auto log_level_string = config.get<std::string>("log_level", "INFO");
+        if(!allpix::LoggerManager::getInstance().hasExplicitGlobalLevel()) {
+            auto log_level = allpix::LogLevel::INFO;
             try {
                 log_level = Log::getLevelFromString(log_level_string);
-                Log::setReportingLevel(log_level);
             } catch(std::invalid_argument& e) {
                 LOG(ERROR) << "Log level \"" << log_level_string
                            << "\" specified in the configuration is invalid, defaulting to INFO instead";
-                Log::setReportingLevel(allpix::LogLevel::INFO);
             }
+            allpix::LoggerManager::getInstance().setGlobalLevel(log_level);
         }
 
         LOG(STATUS) << "Welcome to the Mesh Converter Tool of Allpix^2 " << ALLPIX_PROJECT_VERSION;
@@ -193,8 +194,13 @@ int main(int argc, char** argv) {
 
         // Output file format:
         auto format = config.get<std::string>("model", "apf");
-        std::transform(format.begin(), format.end(), format.begin(), ::tolower);
-        FileType const file_type = (format == "init" ? FileType::INIT : format == "apf" ? FileType::APF : FileType::UNKNOWN);
+        std::ranges::transform(format, format.begin(), ::tolower);
+        FileType file_type = FileType::UNKNOWN;
+        if(format == "init") {
+            file_type = FileType::INIT;
+        } else if(format == "apf") {
+            file_type = FileType::APF;
+        }
         if(file_type == FileType::UNKNOWN) {
             throw allpix::InvalidValueError(config, "model", "only models 'apf' and 'init' are currently supported");
         }
@@ -228,7 +234,7 @@ int main(int argc, char** argv) {
 
         auto start = std::chrono::system_clock::now();
 
-        std::string const grid_file = file_prefix + ".grd";
+        const std::string grid_file = file_prefix + ".grd";
         std::vector<Point> points = parser->getMesh(grid_file, regions);
 
         // Obtain number of mesh dimensions from mesh point:
@@ -247,7 +253,7 @@ int main(int argc, char** argv) {
             throw allpix::InvalidValueError(config, "xyz", "For 2D meshes the first coordinate has to remain 'x'");
         }
 
-        std::string const data_file = file_prefix + ".dat";
+        const std::string data_file = file_prefix + ".dat";
         std::vector<Point> field = parser->getField(data_file, observable, regions);
 
         if(points.size() != field.size()) {
@@ -297,13 +303,12 @@ int main(int argc, char** argv) {
 
         // Find minimum and maximum from mesh coordinates
         auto maxx =
-            (dimension == 2 ? 1
-                            : std::max_element(points.begin(), points.end(), [](auto& a, auto& b) { return a.x < b.x; })->x);
-        auto minx = std::min_element(points.begin(), points.end(), [](auto& a, auto& b) { return a.x < b.x; })->x;
-        auto maxy = std::max_element(points.begin(), points.end(), [](auto& a, auto& b) { return a.y < b.y; })->y;
-        auto miny = std::min_element(points.begin(), points.end(), [](auto& a, auto& b) { return a.y < b.y; })->y;
-        auto maxz = std::max_element(points.begin(), points.end(), [](auto& a, auto& b) { return a.z < b.z; })->z;
-        auto minz = std::min_element(points.begin(), points.end(), [](auto& a, auto& b) { return a.z < b.z; })->z;
+            (dimension == 2 ? 1 : std::ranges::max_element(points, [](auto& a, auto& b) noexcept { return a.x < b.x; })->x);
+        auto minx = std::ranges::min_element(points, [](auto& a, auto& b) noexcept { return a.x < b.x; })->x;
+        auto maxy = std::ranges::max_element(points, [](auto& a, auto& b) noexcept { return a.y < b.y; })->y;
+        auto miny = std::ranges::min_element(points, [](auto& a, auto& b) noexcept { return a.y < b.y; })->y;
+        auto maxz = std::ranges::max_element(points, [](auto& a, auto& b) noexcept { return a.z < b.z; })->z;
+        auto minz = std::ranges::min_element(points, [](auto& a, auto& b) noexcept { return a.z < b.z; })->z;
 
         // Creating a new mesh points cloud with a regular pitch
         const double xstep = (maxx - minx) / static_cast<double>(divisions.x());
@@ -330,21 +335,21 @@ int main(int argc, char** argv) {
                     << "New mesh grid points: " << static_cast<ROOT::Math::XYZVector>(divisions) << " (" << mesh_points_total
                     << " total)";
 
-        if(rot.at(0).find('-') != std::string::npos) {
+        if(rot.at(0).find('-') != std::string::npos) { // NOLINT(readability-container-contains)
             LOG(WARNING) << "Inverting coordinate X. This might change the right-handness of the coordinate system!";
             for(size_t i = 0; i < points.size(); ++i) {
                 points[i].x = maxx - (points[i].x - minx);
                 field[i].x = -field[i].x;
             }
         }
-        if(rot.at(1).find('-') != std::string::npos) {
+        if(rot.at(1).find('-') != std::string::npos) { // NOLINT(readability-container-contains)
             LOG(WARNING) << "Inverting coordinate Y. This might change the right-handness of the coordinate system!";
             for(size_t i = 0; i < points.size(); ++i) {
                 points[i].y = maxy - (points[i].y - miny);
                 field[i].y = -field[i].y;
             }
         }
-        if(rot.at(2).find('-') != std::string::npos) {
+        if(rot.at(2).find('-') != std::string::npos) { // NOLINT(readability-container-contains)
             LOG(WARNING) << "Inverting coordinate Z. This might change the right-handness of the coordinate system!";
             for(size_t i = 0; i < points.size(); ++i) {
                 points[i].z = maxz - (points[i].z - minz);
@@ -362,8 +367,6 @@ int main(int argc, char** argv) {
 
         unsigned int mesh_points_done = 0;
         auto mesh_section = [&](double x, double y) {
-            Log::setReportingLevel(log_level);
-
             // New mesh slice
             std::vector<Point> new_mesh;
 
@@ -428,7 +431,7 @@ int main(int argc, char** argv) {
 
                     // Sort by lowest distance first, this drastically reduces the number of permutations required to find a
                     // valid mesh element and also ensures that this is the one with the smallest volume.
-                    std::sort(results.begin(), results.end(), [&](unsigned int a, unsigned int b) {
+                    std::ranges::sort(results, [&](unsigned int a, unsigned int b) {
                         return unibn::L2Distance<Point>::compute(points[a], q) <
                                unibn::L2Distance<Point>::compute(points[b], q);
                     });
@@ -479,15 +482,7 @@ int main(int argc, char** argv) {
         LOG(STATUS) << "Starting regular grid interpolation with " << num_threads << " threads.";
         std::vector<Point> e_field_new_mesh;
 
-        // clang-format off
-        auto init_function = [log_level = Log::getReportingLevel(), log_format = Log::getFormat()]() {
-            // clang-format on
-            // Initialize the threads to the same log level and format as the master setting
-            Log::setReportingLevel(log_level);
-            Log::setFormat(log_format);
-        };
-
-        ThreadPool pool(num_threads, num_threads * 1024, init_function);
+        ThreadPool pool(num_threads, num_threads * 1024, {});
         std::vector<std::shared_future<std::vector<Point>>> mesh_futures;
         // Set starting point
         double x = minx + xstep / 2.0;
@@ -513,14 +508,14 @@ int main(int argc, char** argv) {
         LOG(INFO) << "New mesh created in " << elapsed_seconds << " seconds.";
 
         // Prepare header and auxiliary information:
-        std::string const header =
+        const std::string header =
             "Allpix Squared " + std::string(ALLPIX_PROJECT_VERSION) + " TCAD Mesh Converter, observable: " + observable;
-        std::array<double, 3> const size{
+        const std::array<double, 3> size{
             {Units::get(maxx - minx, "um"), Units::get(maxy - miny, "um"), Units::get(maxz - minz, "um")}};
-        std::array<size_t, 3> const gridsize{
+        const std::array<size_t, 3> gridsize{
             {static_cast<size_t>(divisions.x()), static_cast<size_t>(divisions.y()), static_cast<size_t>(divisions.z())}};
 
-        FieldQuantity const quantity = (vector_field ? FieldQuantity::VECTOR : FieldQuantity::SCALAR);
+        const FieldQuantity quantity = (vector_field ? FieldQuantity::VECTOR : FieldQuantity::SCALAR);
         // Prepare data:
         LOG(INFO) << "Preparing data for storage...";
         auto data = std::make_shared<std::vector<double>>();
@@ -550,8 +545,8 @@ int main(int argc, char** argv) {
             }
         }
 
-        allpix::FieldData<double> const field_data(header, gridsize, size, data);
-        std::string const init_file_name =
+        const allpix::FieldData<double> field_data(header, gridsize, size, data);
+        const std::string init_file_name =
             init_file_prefix + "_" + observable + (file_type == FileType::INIT ? ".init" : ".apf");
 
         allpix::FieldWriter<double> field_writer(quantity);
@@ -563,12 +558,12 @@ int main(int argc, char** argv) {
         LOG(STATUS) << "Interpolation and conversion completed in " << elapsed_seconds << " seconds.";
 
     } catch(allpix::ConfigurationError& e) {
-        LOG(FATAL) << "Error in the configuration:" << '\n'
+        LOG(ERROR) << "Error in the configuration:" << '\n'
                    << e.what() << '\n'
                    << "The configuration needs to be updated. Cannot continue.";
         return_code = 1;
     } catch(std::exception& e) {
-        LOG(FATAL) << "Fatal internal error" << '\n' << e.what() << '\n' << "Cannot continue.";
+        LOG(ERROR) << "Fatal internal error" << '\n' << e.what() << '\n' << "Cannot continue.";
         return_code = 127;
     }
 

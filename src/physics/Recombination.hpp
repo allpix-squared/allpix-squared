@@ -17,14 +17,14 @@
 #include "exceptions.h"
 
 #include "core/config/Configuration.hpp"
-#include "core/utils/log.h"
+#include "core/log/log.h"
 #include "core/utils/unit.h"
 #include "objects/SensorCharge.hpp"
 
 namespace allpix {
 
     /**
-     * @ingroup Models
+     * @ingroup PhysicsModels
      * @brief Charge carrier recombination models
      */
     class RecombinationModel {
@@ -52,17 +52,22 @@ namespace allpix {
     };
 
     /**
-     * @ingroup Models
+     * @ingroup PhysicsModels
      * @brief No recombination
      *
      */
     class None : virtual public RecombinationModel {
     public:
-        bool operator()(const CarrierType&, double, double, double) const override { return false; };
+        bool operator()(const CarrierType& /*type*/,
+                        double /*doping*/,
+                        double /*survival_prob*/,
+                        double /*timestep*/) const override {
+            return false;
+        };
     };
 
     /**
-     * @ingroup Models
+     * @ingroup PhysicsModels
      * @brief Shockley-Read-Hall recombination of charge carriers in silicon
      *
      * Reference lifetime and doping concentrations, taken from:
@@ -103,7 +108,7 @@ namespace allpix {
     };
 
     /**
-     * @ingroup Models
+     * @ingroup PhysicsModels
      * @brief Auger recombination of charge carriers in silicon
      *
      * Auger coefficient from https://aip.scitation.org/doi/10.1063/1.89694
@@ -125,17 +130,20 @@ namespace allpix {
         };
 
     protected:
-        double lifetime(const CarrierType&, double doping) const { return 1. / (auger_coefficient_ * doping * doping); }
+        double lifetime(const CarrierType& /*type*/, double doping) const {
+            return 1. / (auger_coefficient_ * doping * doping);
+        }
 
     private:
         double auger_coefficient_;
     };
 
     /**
-     * @ingroup Models
+     * @ingroup PhysicsModels
      * @brief Auger recombination of charge carriers in silicon
      *
      */
+    // NOLINTNEXTLINE(misc-multiple-inheritance)
     class ShockleyReadHallAuger : public ShockleyReadHall, public Auger {
     public:
         ShockleyReadHallAuger(double temperature, bool doping) : ShockleyReadHall(temperature, doping), Auger(doping) {}
@@ -145,17 +153,17 @@ namespace allpix {
             if(minorityType != type) {
                 // Auger only applies to minority charge carriers, if we have a majority carrier just return SRH lifetime:
                 return ShockleyReadHall::operator()(type, doping, survival_prob, timestep); // NOLINT
-            } else {
-                // If we have a minority charge carrier, combine the lifetimes:
-                auto combined_lifetime =
-                    1. / (1. / ShockleyReadHall::lifetime(type, doping) + 1. / Auger::lifetime(type, doping));
-                return survival_prob < (1 - std::exp(-1. * timestep / combined_lifetime));
             }
+
+            // If we have a minority charge carrier, combine the lifetimes:
+            auto combined_lifetime =
+                1. / (1. / ShockleyReadHall::lifetime(type, doping) + 1. / Auger::lifetime(type, doping));
+            return survival_prob < (1 - std::exp(-1. * timestep / combined_lifetime));
         };
     };
 
     /**
-     * @ingroup Models
+     * @ingroup PhysicsModels
      * @brief Simple recombination of charge carriers through constant lifetimes of holes and electrons
      */
     class ConstantLifetime : virtual public RecombinationModel {
@@ -163,7 +171,7 @@ namespace allpix {
         ConstantLifetime(double electron_lifetime, double hole_lifetime)
             : electron_lifetime_(electron_lifetime), hole_lifetime_(hole_lifetime) {}
 
-        bool operator()(const CarrierType& type, double, double survival_prob, double timestep) const override {
+        bool operator()(const CarrierType& type, double /*doping*/, double survival_prob, double timestep) const override {
             return survival_prob <
                    (1 - std::exp(-1. * timestep / (type == CarrierType::ELECTRON ? electron_lifetime_ : hole_lifetime_)));
         };
@@ -174,7 +182,7 @@ namespace allpix {
     };
 
     /**
-     * @ingroup Models
+     * @ingroup PhysicsModels
      * @brief Custom recombination model for charge carriers
      */
     class CustomRecombination : virtual public RecombinationModel {
@@ -194,8 +202,9 @@ namespace allpix {
         std::unique_ptr<TFormula> electron_lifetime_;
         std::unique_ptr<TFormula> hole_lifetime_;
 
-        std::unique_ptr<TFormula> configure_lifetime(const Configuration& config, const CarrierType type, bool doping) {
-            std::string name = (type == CarrierType::ELECTRON ? "electrons" : "holes");
+        static std::unique_ptr<TFormula>
+        configure_lifetime(const Configuration& config, const CarrierType type, bool doping) {
+            const std::string name = (type == CarrierType::ELECTRON ? "electrons" : "holes");
             auto function = config.get<std::string>("lifetime_function_" + name);
             auto parameters = config.getArray<double>("lifetime_parameters_" + name, {});
 

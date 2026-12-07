@@ -15,6 +15,7 @@
 #include <Math/Point3D.h>
 #include <TH1D.h>
 #include <TProfile.h>
+#include <tuple>
 
 #include "core/config/Configuration.hpp"
 #include "core/geometry/DetectorModel.hpp"
@@ -45,7 +46,7 @@ namespace allpix {
      * step is calculated and the induced charge on neighboring pixels is deduced at every timestep in order to form a
      * transient current pulse.
      */
-    class TransientPropagationModule : public Module {
+    class TransientPropagationModule : public DetectorModule {
     public:
         /**
          * @brief Constructor for this detector-specific module
@@ -62,8 +63,9 @@ namespace allpix {
 
         /**
          * @brief Propagate all deposited charges through the sensor
+         * @param event Pointer to the event the module is running
          */
-        void run(Event*) override;
+        void run(Event* event) override;
 
         /**
          * @brief Write statistical summary and histograms
@@ -71,11 +73,8 @@ namespace allpix {
         void finalize() override;
 
     private:
-        Messenger* messenger_;
-
         // General module members
-        std::shared_ptr<const Detector> detector_;
-        std::shared_ptr<DetectorModel> model_;
+        std::shared_ptr<const DetectorModel> model_;
 
         /**
          * @brief Propagate a single set of charges through the sensor
@@ -98,9 +97,9 @@ namespace allpix {
                   const ROOT::Math::XYZPoint& pos,
                   const CarrierType& type,
                   unsigned int charge,
-                  const double initial_time_local,
-                  const double initial_time_global,
-                  const unsigned int level,
+                  double initial_time_local,
+                  double initial_time_global,
+                  unsigned int level,
                   std::vector<PropagatedCharge>& propagated_charges,
                   LineGraph::OutputPlotPoints& output_plot_points) const;
 
@@ -123,11 +122,11 @@ namespace allpix {
         Detrapping detrapping_;
 
         // Precalculated value for Boltzmann constant:
-        double boltzmann_kT_;
+        double boltzmann_kt_;
 
         // Predefined values for electron/hole velocity calculation in magnetic fields
-        double electron_Hall_;
-        double hole_Hall_;
+        double electron_hall_;
+        double hole_hall_;
 
         // Reflectivity of sensor surface (outside implants)
         double surface_reflectivity_{0};

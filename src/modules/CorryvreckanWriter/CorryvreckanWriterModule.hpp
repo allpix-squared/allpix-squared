@@ -36,7 +36,7 @@ namespace allpix {
      * More detailed explanation of module
      */
 
-    class CorryvreckanWriterModule : public SequentialModule {
+    class CorryvreckanWriterModule : public UniqueModule {
     public:
         /**
          * @brief Constructor for this unique module
@@ -62,13 +62,9 @@ namespace allpix {
         void finalize() override;
 
     private:
-        // General module members
-        Messenger* messenger_;
-        GeometryManager* geometryManager_;
-
         // Parameters for output writing
-        std::string fileName_;               // Output filename
-        std::string geometryFileName_;       // Output geometry filename
+        std::string file_name_;              // Output filename
+        std::string geometry_file_name_;     // Output geometry filename
         std::unique_ptr<TFile> output_file_; // Output file
         double time_{};                      // Event time being written
         bool output_mc_truth_{};             // Decision to write out MC

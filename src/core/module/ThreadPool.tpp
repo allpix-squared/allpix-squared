@@ -136,22 +136,22 @@ namespace allpix {
     }
 
     template <typename T> uint64_t ThreadPool::SafeQueue<T>::currentId() const {
-        const std::lock_guard<std::mutex> lock{mutex_};
+        const std::scoped_lock lock{mutex_};
         return current_id_;
     }
 
     template <typename T> bool ThreadPool::SafeQueue<T>::valid() const {
-        const std::lock_guard<std::mutex> lock{mutex_};
+        const std::scoped_lock lock{mutex_};
         return valid_;
     }
 
     template <typename T> bool ThreadPool::SafeQueue<T>::empty() const {
-        const std::lock_guard<std::mutex> lock{mutex_};
+        const std::scoped_lock lock{mutex_};
         return !valid_ || (queue_.empty() && priority_queue_.empty());
     }
 
     template <typename T> size_t ThreadPool::SafeQueue<T>::size() const {
-        const std::lock_guard<std::mutex> lock{mutex_};
+        const std::scoped_lock lock{mutex_};
         return queue_.size() + priority_queue_.size();
     }
 
@@ -179,11 +179,13 @@ namespace allpix {
     template <typename Func, typename... Args> auto ThreadPool::submit(uint64_t n, Func&& func, Args&&... args) {
         assert(n == UINT64_MAX || with_buffered_);
         // Bind the arguments to the tasks
-        auto bound_task = std::bind(std::forward<Func>(func), std::forward<Args>(args)...);
+        auto bound_task = [func = std::forward<Func>(func), ... args = std::forward<Args>(args)]() mutable {
+            return std::invoke(func, args...);
+        };
 
         // Construct packaged task with correct return type
         using PackagedTask = std::packaged_task<decltype(bound_task())()>;
-        PackagedTask task(bound_task);
+        PackagedTask task(std::move(bound_task));
 
         // Get future and wrapper to add to vector
         auto future = task.get_future().share();

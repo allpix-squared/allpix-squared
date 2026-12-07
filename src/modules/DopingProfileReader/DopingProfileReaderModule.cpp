@@ -29,19 +29,19 @@
 #include "core/config/Configuration.hpp"
 #include "core/geometry/Detector.hpp"
 #include "core/geometry/DetectorField.hpp"
+#include "core/log/log.h"
 #include "core/messenger/Messenger.hpp"
 #include "core/module/Module.hpp"
 #include "core/utils/enum.h"
-#include "core/utils/log.h"
 #include "core/utils/unit.h"
 #include "tools/field_parser.h"
 
 using namespace allpix;
 
 DopingProfileReaderModule::DopingProfileReaderModule(Configuration& config,
-                                                     Messenger* /*unused*/,
+                                                     Messenger* messenger,
                                                      std::shared_ptr<Detector> detector)
-    : Module(config, detector), detector_(std::move(detector)) {
+    : DetectorModule(config, messenger, std::move(detector)) {
     // Enable multithreading of this module if multithreading is enabled
     allow_multithreading();
 }
@@ -52,7 +52,7 @@ void DopingProfileReaderModule::initialize() {
     auto field_model = config_.get<DopingProfile>("model");
 
     // set depth of doping profile
-    auto model = detector_->getModel();
+    auto model = getDetector()->getModel();
     auto doping_depth = config_.get<double>("doping_depth", model->getSensorSize().z());
     if(doping_depth - model->getSensorSize().z() > std::numeric_limits<double>::epsilon()) {
         throw InvalidValueError(config_, "doping_depth", "doping depth can not be larger than the sensor thickness");
@@ -89,13 +89,13 @@ void DopingProfileReaderModule::initialize() {
         }
         LOG(DEBUG) << "Doping profile has offset of " << offset << " fractions of the field size";
 
-        detector_->setDopingProfileGrid(field_data.getData(),
-                                        field_data.getDimensions(),
-                                        field_data.getSize(),
-                                        field_mapping,
-                                        field_scale,
-                                        {{offset.x(), offset.y()}},
-                                        thickness_domain);
+        getDetector()->setDopingProfileGrid(field_data.getData(),
+                                            field_data.getDimensions(),
+                                            field_data.getSize(),
+                                            field_mapping,
+                                            field_scale,
+                                            {{offset.x(), offset.y()}},
+                                            thickness_domain);
 
     } else if(field_model == DopingProfile::CONSTANT) {
         LOG(TRACE) << "Adding constant doping concentration";
@@ -104,7 +104,7 @@ void DopingProfileReaderModule::initialize() {
         LOG(INFO) << "Set constant doping concentration of " << Units::display(concentration, {"/cm/cm/cm"});
         FieldFunction<double> function = [concentration](const ROOT::Math::XYZPoint&) noexcept { return concentration; };
 
-        detector_->setDopingProfileFunction(std::move(function), FieldType::CONSTANT);
+        getDetector()->setDopingProfileFunction(std::move(function), FieldType::CONSTANT);
     } else if(field_model == DopingProfile::REGIONS) {
         LOG(TRACE) << "Adding doping concentration depending on sensor region";
 
@@ -120,7 +120,7 @@ void DopingProfileReaderModule::initialize() {
             LOG(INFO) << "Set constant doping concentration of " << Units::display(region.back(), {"/cm/cm/cm"})
                       << " at sensor depth " << Units::display(region.front(), {"um", "mm"});
         }
-        FieldFunction<double> function = [concentration_map, thickness = detector_->getModel()->getSensorSize().z()](
+        FieldFunction<double> function = [concentration_map, thickness = getDetector()->getModel()->getSensorSize().z()](
                                              const ROOT::Math::XYZPoint& position) {
             // Lower bound returns the first element that is *not less* than the given key - in this case, the z position
             // should always be *before* the region boundary set in the vector
@@ -131,7 +131,7 @@ void DopingProfileReaderModule::initialize() {
             return concentration_map.rbegin()->second;
         };
 
-        detector_->setDopingProfileFunction(std::move(function), FieldType::CUSTOM1D);
+        getDetector()->setDopingProfileFunction(std::move(function), FieldType::CUSTOM1D);
     }
 
     // Produce doping_concentration_histograms if needed
@@ -176,7 +176,7 @@ void DopingProfileReaderModule::create_output_plots() {
         throw InvalidValueError(config_, "output_plots_project", "can only project on x, y or z axis");
     }
 
-    auto model = detector_->getModel();
+    auto model = getDetector()->getModel();
 
     // If we need to plot a single pixel, we use size and position of the pixel at the origin
     auto single_pixel = config_.get<bool>("output_plots_single_pixel", true);
@@ -186,8 +186,8 @@ void DopingProfileReaderModule::create_output_plots() {
              ? ROOT::Math::XYZVector(model->getPixelSize().x(), model->getPixelSize().y(), model->getSensorSize().z())
              : model->getSensorSize());
 
-    double const z_min = center.z() - size.z() / 2.0;
-    double const z_max = center.z() + size.z() / 2.0;
+    const double z_min = center.z() - size.z() / 2.0;
+    const double z_max = center.z() + size.z() / 2.0;
 
     // Determine minimum and maximum index depending on projection axis
     double min1 = NAN;
@@ -238,7 +238,7 @@ void DopingProfileReaderModule::create_output_plots() {
     }
 
     // Create 2D doping_concentration_histograms
-    std::string const histogram_title = "Doping concentration (1/cm^{3}) at " + position_str + ";" + x_axis_title + ";" +
+    const std::string histogram_title = "Doping concentration (1/cm^{3}) at " + position_str + ";" + x_axis_title + ";" +
                                         y_axis_title + ";Concentration (1/cm^{3})";
     auto doping_concentration_histogram = CreateHistogram<TH2F>("doping_concentration",
                                                                 histogram_title.c_str(),
@@ -263,24 +263,20 @@ void DopingProfileReaderModule::create_output_plots() {
     for(size_t j = 0; j < steps; ++j) {
         if(project == 'x') {
             y = center.y() - size.y() / 2.0 + ((static_cast<double>(j) + 0.5) / static_cast<double>(steps)) * size.y();
-        } else if(project == 'y') {
-            x = center.x() - size.x() / 2.0 + ((static_cast<double>(j) + 0.5) / static_cast<double>(steps)) * size.x();
         } else {
             x = center.x() - size.x() / 2.0 + ((static_cast<double>(j) + 0.5) / static_cast<double>(steps)) * size.x();
         }
         for(size_t k = 0; k < steps; ++k) {
-            if(project == 'x') {
-                z = z_min + ((static_cast<double>(k) + 0.5) / static_cast<double>(steps)) * size.z();
-            } else if(project == 'y') {
-                z = z_min + ((static_cast<double>(k) + 0.5) / static_cast<double>(steps)) * size.z();
-            } else {
+            if(project == 'z') {
                 y = center.y() - size.y() / 2.0 + ((static_cast<double>(k) + 0.5) / static_cast<double>(steps)) * size.y();
+            } else {
+                z = z_min + ((static_cast<double>(k) + 0.5) / static_cast<double>(steps)) * size.z();
             }
 
             // Get doping concentration from detector - directly convert to double
             // and 1/cm3 to fill root doping_concentration_histograms
             auto concentration = static_cast<double>(
-                Units::convert(detector_->getDopingConcentration(ROOT::Math::XYZPoint(x, y, z)), "/cm/cm/cm"));
+                Units::convert(getDetector()->getDopingConcentration(ROOT::Math::XYZPoint(x, y, z)), "/cm/cm/cm"));
             // Fill the main doping_concentration_histogram
             if(project == 'x') {
                 doping_concentration_histogram->Fill(y, z, concentration);

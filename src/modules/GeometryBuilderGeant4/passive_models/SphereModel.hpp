@@ -22,7 +22,7 @@
 namespace allpix {
 
     /**
-     * @ingroup PassiveMaterialModel
+     * @ingroup PassiveMaterialModels
      * @brief Model of an sphere with inner and outer radius.
      */
     class SphereModel : public PassiveMaterialModel {
@@ -49,20 +49,24 @@ namespace allpix {
             arc_length_phi_ = config_.get<double>("arc_length_phi", 360 * CLHEP::deg);
             starting_angle_theta_ = config_.get<double>("starting_angle_theta", 0);
             arc_length_theta_ = config_.get<double>("arc_length_theta", 180 * CLHEP::deg);
-            std::string name = config_.getName();
+            const std::string name = config_.getName();
 
             // Limit the values that can be given
             if(inner_radius_ >= outer_radius_) {
                 throw InvalidValueError(config_, "inner_radius", "inner_radius cannot be larger than the outer_radius");
-            } else if(thickness > outer_radius_) {
+            }
+            if(thickness > outer_radius_) {
                 throw InvalidValueError(config_, "thickness", "thickness cannot be larger than the outer_radius");
-            } else if(arc_length_phi_ > 360 * CLHEP::deg) {
+            }
+            if(arc_length_phi_ > 360 * CLHEP::deg) {
                 throw InvalidValueError(
                     config_, "arc_length_phi", "arc_length_phi exceeds the maximum value of 360 degrees");
-            } else if(starting_angle_theta_ > 180 * CLHEP::deg) {
+            }
+            if(starting_angle_theta_ > 180 * CLHEP::deg) {
                 throw InvalidValueError(
                     config_, "starting_angle_theta", "starting_angle_theta exceeds the maximum value of 180 degrees");
-            } else if(starting_angle_theta_ + arc_length_theta_ > 180 * CLHEP::deg) {
+            }
+            if(starting_angle_theta_ + arc_length_theta_ > 180 * CLHEP::deg) {
                 LOG(WARNING) << "starting_angle_theta and arc_length_theta combined cannot be larger than 180 degrees for '"
                              << name << "'. arc_length_theta will be set to 180deg - starting_angle_theta = "
                              << Units::display(180 * CLHEP::deg - starting_angle_theta_, "deg");
@@ -87,9 +91,10 @@ namespace allpix {
         // Set the override functions of PassiveMaterialModel
         double getMaxSize() const override { return max_size_; }
 
-    private:
+    protected:
         std::shared_ptr<G4VSolid> get_solid() const override { return solid_; }
 
+    private:
         // G4VSolid returnables
         std::shared_ptr<G4VSolid> solid_;
 

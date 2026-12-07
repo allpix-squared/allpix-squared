@@ -49,7 +49,7 @@ namespace allpix {
      * Propagation continues until the charge deposits 'leave' the sensitive device. Sets of charges do not interact with
      * each other and are treated fully separate, allowing for a speed-up by propagating the charges in multiple threads.
      */
-    class GenericPropagationModule : public Module {
+    class GenericPropagationModule : public DetectorModule {
     public:
         /**
          * @brief Constructor for this detector-specific module
@@ -66,8 +66,9 @@ namespace allpix {
 
         /**
          * @brief Propagate all deposited charges through the sensor
+         * @param event Pointer to the event the module is running
          */
-        void run(Event*) override;
+        void run(Event* event) override;
 
         /**
          * @brief Write statistical summary
@@ -75,9 +76,7 @@ namespace allpix {
         void finalize() override;
 
     private:
-        Messenger* messenger_;
-        std::shared_ptr<const Detector> detector_;
-        std::shared_ptr<DetectorModel> model_;
+        std::shared_ptr<const DetectorModel> model_;
 
         /**
          * @brief Propagate a single set of charges through the sensor
@@ -100,9 +99,9 @@ namespace allpix {
                   const ROOT::Math::XYZPoint& pos,
                   const CarrierType& type,
                   unsigned int charge,
-                  const double initial_time_local,
-                  const double initial_time_global,
-                  const unsigned int level,
+                  double initial_time_local,
+                  double initial_time_global,
+                  unsigned int level,
                   std::vector<PropagatedCharge>& propagated_charges,
                   LineGraph::OutputPlotPoints& output_plot_points) const;
 
@@ -124,11 +123,11 @@ namespace allpix {
         Detrapping detrapping_;
 
         // Precalculated value for Boltzmann constant:
-        double boltzmann_kT_;
+        double boltzmann_kt_;
 
         // Predefined values for electron/hole velocity calculation in magnetic fields
-        double electron_Hall_;
-        double hole_Hall_;
+        double electron_hall_;
+        double hole_hall_;
 
         // Magnetic field
         bool has_magnetic_field_{};

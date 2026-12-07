@@ -20,6 +20,11 @@
 #include "tools/geant4/geant4.h"
 
 namespace allpix {
+
+    /**
+     * @ingroup PassiveMaterialModels
+     * @brief Model of a cone
+     */
     class ConeModel : public PassiveMaterialModel {
     public:
         /**
@@ -51,7 +56,7 @@ namespace allpix {
             starting_angle_ = config_.get<double>("starting_angle", 0);
             arc_length_ = config_.get<double>("arc_length", 360 * CLHEP::deg);
 
-            std::string name = config_.getName();
+            const std::string name = config_.getName();
 
             // Limit the values that can be given
             if(inner_radius_begin_ >= outer_radius_begin_) {
@@ -85,9 +90,10 @@ namespace allpix {
         // Set the override functions of PassiveMaterialModel
         double getMaxSize() const override { return max_size_; }
 
-    private:
+    protected:
         std::shared_ptr<G4VSolid> get_solid() const override { return solid_; }
 
+    private:
         // G4VSolid returnables
         std::shared_ptr<G4VSolid> solid_;
 

@@ -19,10 +19,10 @@
 #include <G4Track.hh>
 
 #include "TrackInfoG4.hpp"
+#include "core/log/log.h"
 #include "core/messenger/Messenger.hpp"
 #include "core/module/Event.hpp"
 #include "core/module/Module.hpp"
-#include "core/utils/log.h"
 #include "core/utils/unit.h"
 #include "objects/MCTrack.hpp"
 
@@ -40,7 +40,7 @@ std::unique_ptr<TrackInfoG4> TrackInfoManager::makeTrackInfo(const G4Track* cons
 }
 
 void TrackInfoManager::setTrackInfoToBeStored(int track_id) {
-    auto element = std::find(to_store_track_ids_.begin(), to_store_track_ids_.end(), track_id);
+    auto element = std::ranges::find(to_store_track_ids_, track_id);
     // If track id is not present we add it, otherwise skip as we only need each track once
     if(element == to_store_track_ids_.end()) {
         to_store_track_ids_.emplace_back(track_id);
@@ -49,7 +49,7 @@ void TrackInfoManager::setTrackInfoToBeStored(int track_id) {
 
 void TrackInfoManager::storeTrackInfo(std::unique_ptr<TrackInfoG4> the_track_info) {
     auto track_id = the_track_info->getID();
-    auto element = std::find(to_store_track_ids_.begin(), to_store_track_ids_.end(), track_id);
+    auto element = std::ranges::find(to_store_track_ids_, track_id);
 
     if(record_all_ || element != to_store_track_ids_.end()) {
         LOG(DEBUG) << "Storing MCTrack with ID " << track_id;
@@ -78,7 +78,7 @@ void TrackInfoManager::dispatchMessage(Module* module, Messenger* messenger, Eve
     set_all_track_parents();
     IFLOG(DEBUG) {
         LOG(DEBUG) << "Dispatching " << stored_tracks_.size() << " MCTrack(s) from TrackInfoManager::dispatchMessage()";
-        for(auto const& mc_track : stored_tracks_) {
+        for(const auto& mc_track : stored_tracks_) {
             LOG(DEBUG) << "MCTrack originates at: " << Units::display(mc_track.getStartPoint(), {"mm", "um"})
                        << " and terminates at: " << Units::display(mc_track.getEndPoint(), {"mm", "um"});
         }
@@ -87,7 +87,7 @@ void TrackInfoManager::dispatchMessage(Module* module, Messenger* messenger, Eve
     messenger->dispatchMessage(module, std::move(mc_track_message), event);
 }
 
-MCTrack const* TrackInfoManager::findMCTrack(int track_id) const {
+const MCTrack* TrackInfoManager::findMCTrack(int track_id) const {
     auto it = id_to_track_.find(track_id);
     return (it == id_to_track_.end()) ? nullptr : it->second;
 }

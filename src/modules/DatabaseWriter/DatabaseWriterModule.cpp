@@ -19,7 +19,7 @@
 #include <TBranchElement.h>
 #include <TClass.h>
 
-#include "core/utils/log.h"
+#include "core/log/log.h"
 #include "core/utils/type.h"
 
 #include "objects/Object.hpp"
@@ -29,15 +29,19 @@ using namespace allpix;
 
 thread_local std::shared_ptr<pqxx::connection> DatabaseWriterModule::conn_ = nullptr;
 
-DatabaseWriterModule::DatabaseWriterModule(Configuration& config, Messenger* messenger, GeometryManager*)
-    : SequentialModule(config), messenger_(messenger) {
+DatabaseWriterModule::DatabaseWriterModule(Configuration& config, Messenger* messenger, GeometryManager* geo_manager)
+    : UniqueModule(config, messenger, geo_manager) {
     // Enable multithreading of this module if multithreading is enabled
     allow_multithreading();
+
+    // Require sequential event processing
+    config_.setDefault("require_sequence", false);
+    require_sequence(config_.get<bool>("require_sequence"));
+
     // Bind to all messages with filter
     messenger_->registerFilter(this, &DatabaseWriterModule::filter);
 
     config_.setDefault("global_timing", false);
-    config_.setDefault("require_sequence", false);
 
     config_.setDefault("run_id", "none");
 
@@ -51,11 +55,6 @@ DatabaseWriterModule::DatabaseWriterModule(Configuration& config, Messenger* mes
 
     // Select pixel hit timing information to be saved:
     timing_global_ = config_.get<bool>("global_timing");
-
-    // Waive sequence requirement if requested by user
-    if(!config_.get<bool>("require_sequence")) {
-        waive_sequence_requirement();
-    }
 }
 
 void DatabaseWriterModule::prepare_statements(const std::shared_ptr<pqxx::connection>& connection) {
@@ -125,7 +124,8 @@ void DatabaseWriterModule::initializeThread() {
     // Read include and exclude list
     if(config_.has("include") && config_.has("exclude")) {
         throw InvalidValueError(config_, "exclude", "include and exclude parameter are mutually exclusive");
-    } else if(config_.has("include")) {
+    }
+    if(config_.has("include")) {
         auto inc_arr = config_.getArray<std::string>("include");
         include_.insert(inc_arr.begin(), inc_arr.end());
     } else if(config_.has("exclude")) {
@@ -150,11 +150,10 @@ bool DatabaseWriterModule::filter(const std::shared_ptr<BaseMessage>& message,
             return false;
         }
         const Object& first_object = object_array[0];
-        std::string class_name = allpix::demangle(typeid(first_object).name());
+        const auto class_name = allpix::demangle(typeid(first_object).name());
 
         // Check if this message should be kept
-        if((!include_.empty() && include_.find(class_name) == include_.end()) ||
-           (!exclude_.empty() && exclude_.find(class_name) != exclude_.end())) {
+        if((!include_.empty() && !include_.contains(class_name)) || (!exclude_.empty() && exclude_.contains(class_name))) {
             LOG(TRACE) << "Database writer ignored message with object " << allpix::demangle(typeid(*inst).name())
                        << " because it has been excluded or not explicitly included";
             return false;
@@ -170,7 +169,7 @@ bool DatabaseWriterModule::filter(const std::shared_ptr<BaseMessage>& message,
 }
 
 void DatabaseWriterModule::run(Event* event) {
-    auto messages = messenger_->fetchFilteredMessages(this, event);
+    auto messages = Messenger::fetchFilteredMessages(this, event);
 
     // TO BE NOTED
     // the correct relations of objects in the database are guaranteed by the fact that sequence of dispatched messages
@@ -192,7 +191,7 @@ void DatabaseWriterModule::run(Event* event) {
 
         // Writing entry to event table
         auto event_row = transaction.exec(pqxx::prepped{"add_event"}, pqxx::params{run_nr_, event->number}).one_row();
-        int event_nr = event_row.front().as<int>();
+        const auto event_nr = event_row.front().as<int>();
 
         // Looping through messages
         for(auto& pair : messages) {
@@ -201,11 +200,11 @@ void DatabaseWriterModule::run(Event* event) {
 
             for(const auto& object : message->getObjectArray()) {
                 auto& o = object.get();
-                std::string class_name = allpix::demangle(typeid(o).name());
+                const auto class_name = allpix::demangle(typeid(o).name());
 
                 // Writing objects to corresponding database tables
                 if(class_name == "PixelHit") {
-                    auto hit = static_cast<PixelHit&>(object.get());
+                    const auto& hit = dynamic_cast<const PixelHit&>(object.get());
                     auto hit_row = transaction
                                        .exec(pqxx::prepped{"add_pixelhit"},
                                              pqxx::params{run_nr_,
@@ -220,7 +219,7 @@ void DatabaseWriterModule::run(Event* event) {
                                        .one_row();
                     LOG(TRACE) << "Inserted PixelHit with db id " << hit_row.front().as<int>();
                 } else if(class_name == "PixelCharge") {
-                    auto charge = static_cast<PixelCharge&>(object.get());
+                    const auto& charge = dynamic_cast<const PixelCharge&>(object.get());
                     auto charge_row = transaction
                                           .exec(pqxx::prepped{"add_pixelcharge"},
                                                 pqxx::params{run_nr_,
@@ -238,7 +237,7 @@ void DatabaseWriterModule::run(Event* event) {
                     pixelcharge_nr = charge_row.front().as<int>();
                     LOG(TRACE) << "Inserted PixelCharge  with db id " << pixelcharge_nr.value();
                 } else if(class_name == "PropagatedCharge") {
-                    PropagatedCharge charge = static_cast<PropagatedCharge&>(object.get());
+                    const auto& charge = dynamic_cast<const PropagatedCharge&>(object.get());
                     auto prop_row = transaction
                                         .exec(pqxx::prepped{"add_propagatedcharge"},
                                               pqxx::params{run_nr_,
@@ -257,7 +256,7 @@ void DatabaseWriterModule::run(Event* event) {
                     propagatedcharge_nr = prop_row.front().as<int>();
                     LOG(TRACE) << "Inserted PropagatedCharge with db id " << propagatedcharge_nr.value();
                 } else if(class_name == "MCTrack") {
-                    auto track = static_cast<MCTrack&>(object.get());
+                    const auto& track = dynamic_cast<const MCTrack&>(object.get());
                     auto mctrack_row = transaction
                                            .exec(pqxx::prepped{"add_mctrack"},
                                                  pqxx::params{run_nr_,
@@ -282,7 +281,7 @@ void DatabaseWriterModule::run(Event* event) {
                     mctrack_nr = mctrack_row.front().as<int>();
                     LOG(TRACE) << "Inserted MCTrack with db id " << mctrack_nr.value();
                 } else if(class_name == "DepositedCharge") {
-                    auto charge = static_cast<DepositedCharge&>(object.get());
+                    const auto& charge = dynamic_cast<const DepositedCharge&>(object.get());
                     auto depos_row = transaction
                                          .exec(pqxx::prepped{"add_depositedcharge"},
                                                pqxx::params{run_nr_,
@@ -301,7 +300,7 @@ void DatabaseWriterModule::run(Event* event) {
                     depositedcharge_nr = depos_row.front().as<int>();
                     LOG(TRACE) << "Inserted DepositedCharge with db id " << depositedcharge_nr.value();
                 } else if(class_name == "MCParticle") {
-                    auto particle = static_cast<MCParticle&>(object.get());
+                    const auto& particle = dynamic_cast<const MCParticle&>(object.get());
                     auto mcp_row = transaction
                                        .exec(pqxx::prepped{"add_mcparticle"},
                                              pqxx::params{run_nr_,
@@ -353,5 +352,5 @@ void DatabaseWriterModule::finalizeThread() {
 }
 
 void DatabaseWriterModule::finalize() {
-    LOG(STATUS) << "Wrote " << write_cnt_ << " objects from " << msg_cnt_ << " messages to database" << std::endl;
+    LOG(STATUS) << "Wrote " << write_cnt_ << " objects from " << msg_cnt_ << " messages to database";
 }

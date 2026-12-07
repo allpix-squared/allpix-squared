@@ -38,7 +38,7 @@ namespace allpix {
      * propagation of the signal of collected charges through the amplifier, comparator and ADC while adding electronics
      * noise and simulating the threshold as well as accounting for threshold dispersion and ADC noise.
      */
-    class DefaultDigitizerModule : public Module {
+    class DefaultDigitizerModule : public DetectorModule {
     public:
         /**
          * @brief Constructor for this detector-specific module
@@ -55,8 +55,9 @@ namespace allpix {
 
         /**
          * @brief Simulate digitization process
+         * @param event Pointer to the event the module is running
          */
-        void run(Event*) override;
+        void run(Event* event) override;
 
         /**
          * @brief Finalize and write optional histograms
@@ -64,8 +65,6 @@ namespace allpix {
         void finalize() override;
 
     private:
-        Messenger* messenger_;
-
         /**
          * @brief Helper function to calculate time of crossing the threshold
          * @param  pixel_charge PixelCharge object to calculate the threshold crossing for
@@ -102,9 +101,9 @@ namespace allpix {
         std::atomic<unsigned long long> total_hits_;
 
         // Output histograms
-        Histogram<TH1D> h_pxq, h_pxq_noise, h_gain, h_pxq_gain, h_thr, h_pxq_thr, h_pxq_sat, h_pxq_adc_smear, h_pxq_adc,
-            h_px_toa, h_px_tdc_smear, h_px_tdc;
-        Histogram<TH2D> h_calibration, h_toa_calibration;
+        Histogram<TH1D> h_pxq_, h_pxq_noise_, h_gain_, h_pxq_gain_, h_thr_, h_pxq_thr_, h_pxq_sat_, h_pxq_adc_smear_,
+            h_pxq_adc_, h_px_toa_, h_px_tdc_smear_, h_px_tdc_;
+        Histogram<TH2D> h_calibration_, h_toa_calibration_;
     };
 } // namespace allpix
 

@@ -118,7 +118,7 @@ namespace allpix {
                 T tt = t_;
                 for(int j = 0; j < i; ++j) {
                     yt += h_ * tableau_(i, j) * k.row(j);
-                    tt += tableau_(i, j);
+                    tt += h_ * tableau_(i, j);
                 }
                 k.row(i) = function_(tt, yt);
 
@@ -155,7 +155,7 @@ namespace allpix {
         }
 
     private:
-        const Eigen::Matrix<T, S + 2, S> tableau_;
+        Eigen::Matrix<T, S + 2, S> tableau_;
         StepFunction function_;
         // Step size
         T h_;
@@ -174,6 +174,7 @@ namespace allpix {
          * @brief Kutta's third order method
          * @warning Without error function
          */
+        // NOLINTNEXTLINE(bugprone-throwing-static-initialization,cert-err58-cpp)
         static const auto RK3((Eigen::Matrix<double, 5, 3>() <<
             0, 0, 0,
             1.0/2, 0, 0,
@@ -184,6 +185,7 @@ namespace allpix {
          * @brief Classic original Runge-Kutta method
          * @warning Without error function
          */
+        // NOLINTNEXTLINE(bugprone-throwing-static-initialization,cert-err58-cpp)
         static const auto RK4((Eigen::Matrix<double, 6, 4>() <<
             0, 0, 0, 0,
             1.0/2, 0, 0, 0,
@@ -195,6 +197,7 @@ namespace allpix {
          * @brief Runge-Kutta-Fehlberg method
          * Values from https://ntrs.nasa.gov/citations/19680027281, p.13, Table III
          */
+        // NOLINTNEXTLINE(bugprone-throwing-static-initialization,cert-err58-cpp)
         static const auto RK5((Eigen::Matrix<double, 8, 6>() <<
             0, 0, 0, 0, 0, 0,
             1.0/4, 0, 0, 0, 0, 0,
@@ -207,6 +210,7 @@ namespace allpix {
         /**
          * @brief Runge-Kutta-Cash-Karp method
          */
+        // NOLINTNEXTLINE(bugprone-throwing-static-initialization,cert-err58-cpp)
         static const auto RKCK((Eigen::Matrix<double, 8, 6>() <<
             0, 0, 0, 0, 0, 0,
             1.0/5, 0, 0, 0, 0, 0,
@@ -216,7 +220,7 @@ namespace allpix {
             1631.0/55296, 175.0/512, 575.0/13824, 44275.0/110592, 253.0/4096, 0,
             37.0/378, 0, 250.0/621, 125.0/594, 0, 512.0/1771,
             2825.0/27648, 0, 18575.0/48384, 13525.0/55296, 277.0/14336, 1.0/4).finished());
-    }
+    } // namespace tableau
     // clang-format on
 
     /**

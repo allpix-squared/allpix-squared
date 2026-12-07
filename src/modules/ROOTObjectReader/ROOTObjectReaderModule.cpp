@@ -33,10 +33,10 @@
 #include "core/config/Configuration.hpp"
 #include "core/geometry/Detector.hpp"
 #include "core/geometry/GeometryManager.hpp"
+#include "core/log/log.h"
 #include "core/messenger/Messenger.hpp"
 #include "core/module/Module.hpp"
 #include "core/module/exceptions.h"
-#include "core/utils/log.h"
 #include "core/utils/text.h"
 #include "core/utils/type.h"
 #include "objects/Object.hpp"
@@ -45,8 +45,8 @@
 
 using namespace allpix;
 
-ROOTObjectReaderModule::ROOTObjectReaderModule(Configuration& config, Messenger* messenger, GeometryManager* geo_mgr)
-    : Module(config), messenger_(messenger), geo_mgr_(geo_mgr) {
+ROOTObjectReaderModule::ROOTObjectReaderModule(Configuration& config, Messenger* messenger, GeometryManager* geo_manager)
+    : UniqueModule(config, messenger, geo_manager) {
     // Enable multithreading of this module if multithreading is enabled
     allow_multithreading();
 }
@@ -65,7 +65,7 @@ ROOTObjectReaderModule::~ROOTObjectReaderModule() {
  * object from its typeid.
  */
 template <typename T> static void add_creator(ROOTObjectReaderModule::MessageCreatorMap& map) {
-    map[typeid(T)] = [&](std::vector<Object*> objects, std::shared_ptr<Detector> detector) {
+    map[typeid(T)] = [&](std::vector<Object*> objects, const std::shared_ptr<Detector>& detector) {
         std::vector<T> data;
         data.reserve(objects.size());
 
@@ -105,7 +105,7 @@ template <typename T> static void add_creator(ROOTObjectReaderModule::MessageCre
  */
 template <template <typename...> class T, typename... Args>
 static void gen_creator_map_from_tag(ROOTObjectReaderModule::MessageCreatorMap& map, type_tag<T<Args...>> /*unused*/) {
-    std::initializer_list<int> const value{(add_creator<Args>(map), 0)...};
+    const std::initializer_list<int> value{(add_creator<Args>(map), 0)...};
     (void)value;
 }
 
@@ -140,7 +140,7 @@ void ROOTObjectReaderModule::initialize() {
     input_file_ = std::make_unique<TFile>(input_file_name.c_str());
 
     // Read all the trees in the file
-    TList* keys = input_file_->GetListOfKeys();
+    const TList* keys = input_file_->GetListOfKeys();
     std::set<std::string> tree_names;
 
     for(auto&& object : *keys) {
@@ -155,7 +155,7 @@ void ROOTObjectReaderModule::initialize() {
             }
 
             // Check if a version of this tree has already been read
-            if(tree_names.find(tree->GetName()) != tree_names.end()) {
+            if(tree_names.contains(tree->GetName())) {
                 LOG(TRACE) << "Skipping copy of tree with name " << tree->GetName()
                            << " because one with identical name has already been processed";
                 continue;
@@ -164,8 +164,8 @@ void ROOTObjectReaderModule::initialize() {
             tree_names.insert(tree->GetName());
 
             // Check if this tree should be used
-            if((!include_.empty() && include_.find(tree->GetName()) == include_.end()) ||
-               (!exclude_.empty() && exclude_.find(tree->GetName()) != exclude_.end())) {
+            if((!include_.empty() && !include_.contains(tree->GetName())) ||
+               (!exclude_.empty() && exclude_.contains(tree->GetName()))) {
                 LOG(TRACE) << "Ignoring tree with " << tree->GetName()
                            << " objects because it has been excluded or not explicitly included";
                 continue;
@@ -222,7 +222,7 @@ void ROOTObjectReaderModule::initialize() {
     // Loop over all found trees
     for(auto& tree : trees_) {
         // Loop over the list of branches and create the set of receiver objects
-        TObjArray* branches = tree->GetListOfBranches();
+        const TObjArray* branches = tree->GetListOfBranches();
         for(int i = 0; i < branches->GetEntries(); i++) {
             auto* branch = dynamic_cast<TBranch*>(branches->At(i));
 
@@ -230,7 +230,7 @@ void ROOTObjectReaderModule::initialize() {
             message_info message_inf;
             message_inf.objects = new std::vector<Object*>;
             message_info_array_.emplace_back(message_inf);
-            branch->SetAddress(&(message_info_array_.back().objects));
+            branch->SetAddress(static_cast<void*>(&(message_info_array_.back().objects)));
 
             // Fill the rest of the message information
             // FIXME: we want to index this in a different way
@@ -246,7 +246,7 @@ void ROOTObjectReaderModule::initialize() {
                 det_idx = INT_MAX;
                 --name_idx;
             }
-            if(branch_name.find('_') == std::string::npos) {
+            if(branch_name.find('_') == std::string::npos) { // NOLINT(readability-container-contains)
                 --expected_size;
                 name_idx = INT_MAX;
             }
@@ -257,8 +257,8 @@ void ROOTObjectReaderModule::initialize() {
                 throw ModuleError("Tree is malformed and cannot be used for creating messages");
             }
             std::string class_name = split_type[1].substr(0, split_type[1].size() - 1);
-            std::string const apx_namespace = "allpix::";
-            size_t const ap_idx = class_name.find(apx_namespace);
+            const std::string apx_namespace = "allpix::";
+            const size_t ap_idx = class_name.find(apx_namespace);
             if(ap_idx != std::string::npos) {
                 class_name.replace(ap_idx, apx_namespace.size(), "");
             }
@@ -271,7 +271,7 @@ void ROOTObjectReaderModule::initialize() {
             }
             if(det_idx != INT_MAX) {
                 if(split[det_idx] != "global") {
-                    message_info_array_.back().detector = geo_mgr_->getDetector(split[det_idx]);
+                    message_info_array_.back().detector = getGeometryManager()->getDetector(split[det_idx]);
                 }
             }
         }

@@ -30,11 +30,11 @@
 #include "core/config/Configuration.hpp"
 #include "core/geometry/Detector.hpp"
 #include "core/geometry/DetectorField.hpp"
+#include "core/log/log.h"
 #include "core/messenger/Messenger.hpp"
 #include "core/messenger/delegates.h"
 #include "core/module/Module.hpp"
 #include "core/utils/distributions.h"
-#include "core/utils/log.h"
 #include "core/utils/text.h"
 #include "core/utils/unit.h"
 #include "objects/DepositedCharge.hpp"
@@ -54,9 +54,9 @@ using namespace allpix;
 GenericPropagationModule::GenericPropagationModule(Configuration& config,
                                                    Messenger* messenger,
                                                    std::shared_ptr<Detector> detector)
-    : Module(config, detector), messenger_(messenger), detector_(std::move(detector)) {
+    : DetectorModule(config, messenger, std::move(detector)) {
     // Save detector model
-    model_ = detector_->getModel();
+    model_ = getDetector()->getModel();
 
     // Require deposits message for single detector
     messenger_->bindSingle<DepositedChargeMessage>(this, MsgFlags::REQUIRED);
@@ -143,29 +143,29 @@ GenericPropagationModule::GenericPropagationModule(Configuration& config,
         LOG(WARNING) << "Per-event line graphs or animations requested, disabling parallel event processing";
     }
 
-    boltzmann_kT_ = Units::get(8.6173333e-5, "eV/K") * temperature_;
+    boltzmann_kt_ = Units::get(8.6173333e-5, "eV/K") * temperature_;
 
     // Parameter for charge transport in magnetic field (approximated from graphs:
     // http://www.ioffe.ru/SVA/NSM/Semicond/Si/electric.html) FIXME
-    electron_Hall_ = 1.15;
-    hole_Hall_ = 0.9;
+    electron_hall_ = 1.15;
+    hole_hall_ = 0.9;
 }
 
 void GenericPropagationModule::initialize() {
 
     // Check for electric field and output warning for slow propagation if not defined
-    if(!detector_->hasElectricField()) {
+    if(!getDetector()->hasElectricField()) {
         LOG(WARNING) << "This detector does not have an electric field.";
     }
 
     // For linear fields we can in addition check if the correct carriers are propagated
-    if(detector_->getElectricFieldType() == FieldType::LINEAR) {
+    if(getDetector()->getElectricFieldType() == FieldType::LINEAR) {
         auto probe_point = ROOT::Math::XYZPoint(model_->getSensorCenter().x(),
                                                 model_->getSensorCenter().y(),
                                                 model_->getSensorCenter().z() + model_->getSensorSize().z() / 2.01);
 
         // Get the field close to the implants and check its sign:
-        auto efield = detector_->getElectricField(probe_point);
+        auto efield = getDetector()->getElectricField(probe_point);
         auto direction = std::signbit(efield.z());
         // Compare with propagated carrier type:
         if(direction && !propagate_electrons_) {
@@ -177,7 +177,7 @@ void GenericPropagationModule::initialize() {
     }
 
     // Check for magnetic field
-    has_magnetic_field_ = detector_->hasMagneticField();
+    has_magnetic_field_ = getDetector()->hasMagneticField();
     if(has_magnetic_field_) {
         if(config_.get<bool>("ignore_magnetic_field")) {
             has_magnetic_field_ = false;
@@ -319,10 +319,10 @@ void GenericPropagationModule::initialize() {
     }
 
     // Prepare mobility model
-    mobility_ = Mobility(config_, model_->getSensorMaterial(), detector_->hasDopingProfile());
+    mobility_ = Mobility(config_, model_->getSensorMaterial(), getDetector()->hasDopingProfile());
 
     // Prepare recombination model
-    recombination_ = Recombination(config_, detector_->hasDopingProfile());
+    recombination_ = Recombination(config_, getDetector()->hasDopingProfile());
 
     // Impact ionization model
     multiplication_ = ImpactIonization(config_);
@@ -340,7 +340,7 @@ void GenericPropagationModule::initialize() {
     }
 
     // Prepare trapping model
-    trapping_ = Trapping(config_);
+    trapping_ = Trapping(config_, model_->getSensorSize().z());
 
     // Prepare trapping model
     detrapping_ = Detrapping(config_);
@@ -397,9 +397,7 @@ void GenericPropagationModule::run(Event* event) {
         }
         while(charges_remaining > 0) {
             // Define number of charges to be propagated and remove charges of this step from the total
-            if(charge_per_step > charges_remaining) {
-                charge_per_step = charges_remaining;
-            }
+            charge_per_step = std::min(charges_remaining, charge_per_step);
             charges_remaining -= charge_per_step;
 
             // Propagate a single charge deposit
@@ -443,7 +441,7 @@ void GenericPropagationModule::run(Event* event) {
     }
 
     // Write summary and update statistics
-    long double const average_time = total_time / std::max(1U, propagated_charges_count);
+    const long double average_time = total_time / std::max(1U, propagated_charges_count);
     LOG(INFO) << "Propagated " << propagated_charges_count << " charges in " << step_count << " steps in average time of "
               << Units::display(average_time, "ns") << '\n'
               << "Recombined " << recombined_charges_count << " charges during transport" << '\n'
@@ -459,7 +457,7 @@ void GenericPropagationModule::run(Event* event) {
     }
 
     // Create a new message with propagated charges
-    auto propagated_charge_message = std::make_shared<PropagatedChargeMessage>(std::move(propagated_charges), detector_);
+    auto propagated_charge_message = std::make_shared<PropagatedChargeMessage>(std::move(propagated_charges), getDetector());
 
     // Dispatch the message with propagated charges
     messenger_->dispatchMessage(this, std::move(propagated_charge_message), event);
@@ -508,8 +506,8 @@ GenericPropagationModule::propagate(Event* event,
 
     // Define a function to compute the diffusion
     auto carrier_diffusion = [&](double efield_mag, double doping_concentration, double timestep) -> Eigen::Vector3d {
-        double const diffusion_constant = boltzmann_kT_ * mobility_(type, efield_mag, doping_concentration);
-        double const diffusion_std_dev = std::sqrt(2. * diffusion_constant * timestep);
+        const double diffusion_constant = boltzmann_kt_ * mobility_(type, efield_mag, doping_concentration);
+        const double diffusion_std_dev = std::sqrt(2. * diffusion_constant * timestep);
 
         // Compute the independent diffusion in three
         allpix::normal_distribution<double> gauss_distribution(0, diffusion_std_dev);
@@ -520,36 +518,36 @@ GenericPropagationModule::propagate(Event* event,
     };
 
     // Survival or detrap probability of this charge carrier package, evaluated at every step
-    allpix::uniform_real_distribution<double> const uniform_distribution(0, 1);
+    const allpix::uniform_real_distribution<double> uniform_distribution(0, 1);
 
     // Define lambda functions to compute the charge carrier velocity with or without magnetic field
-    std::function<Eigen::Vector3d(double, const Eigen::Vector3d&)> const carrier_velocity_noB =
+    const std::function<Eigen::Vector3d(double, const Eigen::Vector3d&)> carrier_velocity_noB =
         [&](double, const Eigen::Vector3d& cur_pos) -> Eigen::Vector3d {
-        auto raw_field = detector_->getElectricField(static_cast<ROOT::Math::XYZPoint>(cur_pos));
-        Eigen::Vector3d const efield(raw_field.x(), raw_field.y(), raw_field.z());
-        auto doping = detector_->getDopingConcentration(static_cast<ROOT::Math::XYZPoint>(cur_pos));
+        auto raw_field = getDetector()->getElectricField(static_cast<ROOT::Math::XYZPoint>(cur_pos));
+        const Eigen::Vector3d efield(raw_field.x(), raw_field.y(), raw_field.z());
+        auto doping = getDetector()->getDopingConcentration(static_cast<ROOT::Math::XYZPoint>(cur_pos));
 
         return static_cast<int>(type) * mobility_(type, efield.norm(), doping) * efield;
     };
 
-    std::function<Eigen::Vector3d(double, const Eigen::Vector3d&)> const carrier_velocity_withB =
+    const std::function<Eigen::Vector3d(double, const Eigen::Vector3d&)> carrier_velocity_withB =
         [&](double, const Eigen::Vector3d& cur_pos) -> Eigen::Vector3d {
-        auto raw_field = detector_->getElectricField(static_cast<ROOT::Math::XYZPoint>(cur_pos));
-        Eigen::Vector3d const efield(raw_field.x(), raw_field.y(), raw_field.z());
+        auto raw_field = getDetector()->getElectricField(static_cast<ROOT::Math::XYZPoint>(cur_pos));
+        const Eigen::Vector3d efield(raw_field.x(), raw_field.y(), raw_field.z());
 
-        auto magnetic_field = detector_->getMagneticField(static_cast<ROOT::Math::XYZPoint>(cur_pos));
-        Eigen::Vector3d const bfield(magnetic_field.x(), magnetic_field.y(), magnetic_field.z());
+        auto magnetic_field = getDetector()->getMagneticField(static_cast<ROOT::Math::XYZPoint>(cur_pos));
+        const Eigen::Vector3d bfield(magnetic_field.x(), magnetic_field.y(), magnetic_field.z());
 
-        auto doping = detector_->getDopingConcentration(static_cast<ROOT::Math::XYZPoint>(cur_pos));
+        auto doping = getDetector()->getDopingConcentration(static_cast<ROOT::Math::XYZPoint>(cur_pos));
 
         auto mob = mobility_(type, efield.norm(), doping);
         auto exb = efield.cross(bfield);
 
         Eigen::Vector3d term1;
-        double const hallFactor = (type == CarrierType::ELECTRON ? electron_Hall_ : hole_Hall_);
+        const double hallFactor = (type == CarrierType::ELECTRON ? electron_hall_ : hole_hall_);
         term1 = static_cast<int>(type) * mob * hallFactor * exb;
 
-        Eigen::Vector3d const term2 = mob * mob * hallFactor * hallFactor * efield.dot(bfield) * bfield;
+        const Eigen::Vector3d term2 = mob * mob * hallFactor * hallFactor * efield.dot(bfield) * bfield;
 
         auto rnorm = 1 + mob * mob * hallFactor * hallFactor * bfield.dot(bfield);
         return static_cast<int>(type) * mob * (efield + term1 + term2) / rnorm;
@@ -565,7 +563,7 @@ GenericPropagationModule::propagate(Event* event,
     ROOT::Math::XYZVector efield{};
     ROOT::Math::XYZVector last_efield{};
     // Initialize last_efield for first pass through the while loop
-    last_efield = detector_->getElectricField(static_cast<ROOT::Math::XYZPoint>(last_position));
+    last_efield = getDetector()->getElectricField(static_cast<ROOT::Math::XYZPoint>(last_position));
     double last_time = 0;
     size_t next_idx = 0;
     auto state = CarrierState::MOTION;
@@ -585,8 +583,8 @@ GenericPropagationModule::propagate(Event* event,
         last_time = runge_kutta.getTime();
 
         // Get electric field at current (pre-step) position
-        efield = detector_->getElectricField(static_cast<ROOT::Math::XYZPoint>(position));
-        auto doping = detector_->getDopingConcentration(static_cast<ROOT::Math::XYZPoint>(position));
+        efield = getDetector()->getElectricField(static_cast<ROOT::Math::XYZPoint>(position));
+        auto doping = getDetector()->getDopingConcentration(static_cast<ROOT::Math::XYZPoint>(position));
 
         // Execute a Runge-Kutta step
         auto step = runge_kutta.step();
@@ -613,15 +611,16 @@ GenericPropagationModule::propagate(Event* event,
         // Check if charge carrier is still alive:
         if(state == CarrierState::MOTION &&
            recombination_(type,
-                          detector_->getDopingConcentration(static_cast<ROOT::Math::XYZPoint>(position)),
+                          getDetector()->getDopingConcentration(static_cast<ROOT::Math::XYZPoint>(position)),
                           uniform_distribution(event->getRandomEngine()),
                           timestep)) {
             state = CarrierState::RECOMBINED;
         }
 
         // Check if the charge carrier has been trapped:
+        const double dpos_drift = step.value.norm(); // RK drift step length (diffusion is applied later)
         if(state == CarrierState::MOTION &&
-           trapping_(type, uniform_distribution(event->getRandomEngine()), timestep, std::sqrt(efield.Mag2()))) {
+           trapping_(type, uniform_distribution(event->getRandomEngine()), timestep, std::sqrt(efield.Mag2()), dpos_drift)) {
             LOG(TRACE) << "Trapping charge " << charge << " at " << position.x() << "," << position.y() << ","
                        << position.z() << " and time " << runge_kutta.getTime();
             if(output_plots_) {
@@ -630,15 +629,14 @@ GenericPropagationModule::propagate(Event* event,
 
             auto detrap_time = detrapping_(type, uniform_distribution(event->getRandomEngine()), std::sqrt(efield.Mag2()));
             if((initial_time_local + runge_kutta.getTime() + detrap_time) < integration_time_) {
-                LOG(DEBUG) << "De-trapping charge carrier after " << Units::display(detrap_time, {"ns", "us"});
                 // De-trap and advance in time if still below integration time
+                LOG(DEBUG) << "De-trapping charge carrier after " << Units::display(detrap_time, {"ns", "us"});
                 runge_kutta.advanceTime(detrap_time);
 
                 if(output_plots_) {
                     detrapping_time_histo_->Fill(static_cast<double>(Units::convert(detrap_time, "ns")), charge);
                 }
             } else {
-                // Mark as trapped otherwise
                 state = CarrierState::TRAPPED;
             }
         }
@@ -664,7 +662,7 @@ GenericPropagationModule::propagate(Event* event,
 
             // For each charge carrier draw a number to determine the number of
             // secondaries generated in this step
-            double const log_prob = 1. / std::log1p(-1. / local_gain);
+            const double log_prob = 1. / std::log1p(-1. / local_gain);
             for(unsigned int i_carrier = 0; i_carrier < charge; ++i_carrier) {
                 n_secondaries +=
                     static_cast<unsigned int>(std::log(uniform_distribution(event->getRandomEngine())) * log_prob);
@@ -725,7 +723,7 @@ GenericPropagationModule::propagate(Event* event,
         }
 
         // Adapt step size to match target precision
-        double const uncertainty = step.error.norm();
+        const double uncertainty = step.error.norm();
 
         // Lower timestep when reaching the sensor edge
         if(std::fabs(model_->getSensorSize().z() / 2.0 - position.z()) < 2 * step.value.z()) {
@@ -823,7 +821,7 @@ GenericPropagationModule::propagate(Event* event,
                << Units::display(time, "ns") << " time, gain " << gain << ", final state: " << allpix::to_string(state);
 
     // Create a new propagated charge and add it to the list
-    auto global_position = detector_->getGlobalPosition(local_position);
+    auto global_position = getDetector()->getGlobalPosition(local_position);
     PropagatedCharge propagated_charge(local_position,
                                        global_position,
                                        deposit.getType(),
@@ -849,7 +847,7 @@ void GenericPropagationModule::finalize() {
         group_size_histo_->Get()->GetXaxis()->SetRange(1, group_size_histo_->Get()->GetNbinsX() + 1);
     }
 
-    long double const average_time = static_cast<long double>(total_time_picoseconds_) / 1e3 /
+    const long double average_time = static_cast<long double>(total_time_picoseconds_) / 1e3 /
                                      std::max(1U, static_cast<unsigned int>(total_propagated_charges_));
     LOG(INFO) << "Propagated total of " << total_propagated_charges_ << " charges in " << total_steps_
               << " steps in average time of " << Units::display(average_time, "ns");

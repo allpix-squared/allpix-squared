@@ -35,11 +35,11 @@
 #include "TrackInfoG4.hpp"
 #include "TrackInfoManager.hpp"
 #include "core/geometry/Detector.hpp"
+#include "core/log/log.h"
 #include "core/messenger/Messenger.hpp"
 #include "core/module/Module.hpp"
 #include "core/module/exceptions.h"
 #include "core/utils/distributions.h"
-#include "core/utils/log.h"
 #include "core/utils/unit.h"
 #include "objects/DepositedCharge.hpp"
 #include "objects/MCParticle.hpp"
@@ -64,19 +64,19 @@ SensitiveDetectorActionG4::SensitiveDetectorActionG4(const std::shared_ptr<Detec
 G4bool SensitiveDetectorActionG4::ProcessHits(G4Step* step, G4TouchableHistory* /*ROhist*/) {
     // Get the step parameters
     auto edep = step->GetTotalEnergyDeposit();
-    G4StepPoint* preStep = step->GetPreStepPoint();
-    G4StepPoint* postStep = step->GetPostStepPoint();
+    const G4StepPoint* preStep = step->GetPreStepPoint();
+    const G4StepPoint* postStep = step->GetPostStepPoint();
     LOG(TRACE) << "Distance of this step: " << (postStep->GetPosition() - preStep->GetPosition()).mag();
 
     // Get Transportaion Matrix
-    G4TouchableHandle const theTouchable = step->GetPreStepPoint()->GetTouchableHandle();
+    const G4TouchableHandle theTouchable = step->GetPreStepPoint()->GetTouchableHandle();
     auto* track = step->GetTrack();
 
     // Put the charge deposit in the middle of the step unless it is a photon:
     auto is_photon = (track->GetDynamicParticle()->GetPDGcode() == 22);
     LOG(TRACE) << "Placing energy deposit "
                << (is_photon ? "at the end of step, photon detected" : "in the middle of the step");
-    G4ThreeVector const step_pos =
+    const G4ThreeVector step_pos =
         is_photon ? postStep->GetPosition() : (preStep->GetPosition() + postStep->GetPosition()) / 2;
     double step_time = is_photon ? postStep->GetGlobalTime() : (preStep->GetGlobalTime() + postStep->GetGlobalTime()) / 2;
 
@@ -92,6 +92,7 @@ G4bool SensitiveDetectorActionG4::ProcessHits(G4Step* step, G4TouchableHistory* 
     // excitations via the Fano factor. We assume Gaussian statistics here.
     auto mean_charge = edep / charge_creation_energy_;
     allpix::normal_distribution<double> charge_fluctuation(mean_charge, std::sqrt(mean_charge * fano_factor_));
+    // NOLINTNEXTLINE(bugprone-incorrect-roundings)
     auto charge = static_cast<unsigned int>(std::max(charge_fluctuation(random_generator_), 0.) + 0.5);
 
     const auto* userTrackInfo = dynamic_cast<TrackInfoG4*>(track->GetUserInformation());
@@ -108,7 +109,7 @@ G4bool SensitiveDetectorActionG4::ProcessHits(G4Step* step, G4TouchableHistory* 
         (track->GetVolume()->GetLogicalVolume() == track->GetLogicalVolumeAtVertex() ? userTrackInfo->getParentID() : 0);
 
     // Save begin point when track is seen for the first time
-    if(track_begin_.find(trackID) == track_begin_.end()) {
+    if(!track_begin_.contains(trackID)) {
         track_info_manager_->setTrackInfoToBeStored(trackID);
         auto start_position = detector_->getLocalPosition(static_cast<ROOT::Math::XYZPoint>(preStep->GetPosition()));
         track_begin_.emplace(trackID, start_position);
@@ -182,7 +183,7 @@ void SensitiveDetectorActionG4::dispatchMessages(Module* module, Messenger* mess
     incident_track_position_.reserve(track_begin_.size());
 
     // Calculate time reference:
-    auto time_reference = std::min_element(track_time_.begin(), track_time_.end(), [](const auto& l, const auto& r) {
+    auto time_reference = std::ranges::min_element(track_time_, [](const auto& l, const auto& r) noexcept {
                               return l.second < r.second;
                           })->second;
     LOG(TRACE) << "Earliest MCParticle arrived at " << Units::display(time_reference, {"ns", "ps"}) << " global";
@@ -224,7 +225,7 @@ void SensitiveDetectorActionG4::dispatchMessages(Module* module, Messenger* mess
     for(auto& track_parent : track_parents_) {
         auto track_id = track_parent.first;
         auto parent_id = track_parent.second;
-        if(id_to_particle_.find(parent_id) == id_to_particle_.end()) {
+        if(!id_to_particle_.contains(parent_id)) {
             // Skip tracks without direct parents with deposits
             // FIXME: Geant4 does not allow for an easy way retrieve the whole hierarchy
             continue;

@@ -14,6 +14,7 @@
 
 #include <cmath>
 #include <concepts>
+#include <memory>
 #include <optional>
 #include <string>
 #include <utility>
@@ -23,8 +24,8 @@
 #include <TH1.h>
 #include <TObject.h>
 
+#include "core/log/log.h"
 #include "core/module/ThreadPool.hpp"
-#include "core/utils/log.h"
 
 namespace allpix {
     // NOLINTBEGIN(readability-identifier-naming)
@@ -36,6 +37,8 @@ namespace allpix {
      * No inherent functionality.
      */
     class BaseHistogram {
+        friend class HistogramManager;
+
     public:
         BaseHistogram() = default;
         virtual ~BaseHistogram() = default;
@@ -45,7 +48,6 @@ namespace allpix {
         BaseHistogram& operator=(BaseHistogram&&) noexcept = default;
 
         virtual std::string GetName() = 0;
-        virtual void write() = 0;
         virtual void SetOption(std::string) = 0;
         virtual void setAdjustAxisRanges() = 0;
         virtual void setAdjustAxisDivisions() = 0;
@@ -53,6 +55,17 @@ namespace allpix {
         virtual double GetMinimum() const = 0;
         virtual void SetMaximum(double) = 0;
         virtual double GetMaximum() const = 0;
+
+        /**
+         * @brief Merge the thread-local instances into a new histogram, without modifying or locking them
+         * @warning Concurrent fills are not synchronized, the snapshot may miss or partially contain them. Histograms with
+         *          extendable axes must not be filled concurrently. Not to be called concurrently with write().
+         * @return Merged copy of the histogram
+         */
+        virtual std::unique_ptr<TH1> snapshot() const = 0;
+
+    protected:
+        virtual void write() = 0;
     };
 
     /**
@@ -131,7 +144,20 @@ namespace allpix {
          *
          * Based on get in https://root.cern/doc/master/classROOT_1_1TThreadedObject.html, optimized for faster retrieval.
          */
-        std::shared_ptr<T> Get();
+        std::shared_ptr<T> Get(); // NOLINT(readability-identifier-naming)
+
+        /**
+         * @brief Merge the thread-local instances into a new histogram
+         *
+         * Based on SnapshotMerge in https://root.cern/doc/master/classROOT_1_1TThreadedObject.html.
+         */
+        std::unique_ptr<TH1> snapshot() const override;
+
+    protected:
+        /**
+         * @brief An easy way to write a histogram. Applies draw & modification options before.
+         */
+        void write() override;
 
     private:
         /**
@@ -141,11 +167,6 @@ namespace allpix {
          * initialize based on number of preregistered threads.
          */
         template <class... ARGS> void init(ARGS&&... args);
-
-        /**
-         * @brief An easy way to write a histogram. Applies draw & modification options before.
-         */
-        void write() override;
 
         // NOLINTEND(readability-identifier-naming)
 

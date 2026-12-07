@@ -25,7 +25,7 @@
 #include <utility>
 #include <vector>
 
-#include "core/utils/log.h"
+#include "core/log/log.h"
 #include "core/utils/text.h"
 
 using namespace mesh_converter;
@@ -73,7 +73,7 @@ MeshMap DFISEParser::read_meshes(const std::string& file_name) {
         }
 
         // Check if line with begin of section
-        if(line.find('{') != std::string::npos) {
+        if(line.find('{') != std::string::npos) { // NOLINT(readability-container-contains)
             // Search for new simple headers
             auto base_regex = std::regex("([a-zA-Z]+) \\{");
             std::smatch base_match;
@@ -131,7 +131,7 @@ MeshMap DFISEParser::read_meshes(const std::string& file_name) {
         }
 
         // Look for close of section
-        if(line.find('}') != std::string::npos) {
+        if(line.find('}') != std::string::npos) { // NOLINT(readability-container-contains)
             switch(main_section) {
             case DFSection::VERTICES:
                 if(vertices.size() != data_count) {
@@ -172,7 +172,7 @@ MeshMap DFISEParser::read_meshes(const std::string& file_name) {
         }
 
         // Look for key data pairs
-        if(line.find('=') != std::string::npos) {
+        if(line.find('=') != std::string::npos) { // NOLINT(readability-container-contains)
             auto base_regex = std::regex(R"(([a-zA-Z]+)\s+=\s+([\S ]+))");
             std::smatch base_match;
             if(std::regex_match(line, base_match, base_regex) && base_match.ready()) {
@@ -244,7 +244,7 @@ MeshMap DFISEParser::read_meshes(const std::string& file_name) {
                     swap = true;
                 }
 
-                if(edge_idx >= static_cast<long>(edges.size())) {
+                if(std::cmp_greater_equal(edge_idx, edges.size())) {
                     throw std::runtime_error("edge index is higher than number of edges");
                 }
 
@@ -267,7 +267,7 @@ MeshMap DFISEParser::read_meshes(const std::string& file_name) {
             }
 
             // Remove duplicates
-            auto iter = std::unique(face.begin(), face.end());
+            auto iter = std::ranges::unique(face).begin();
             face.erase(iter, face.end());
             face.pop_back();
 
@@ -290,14 +290,10 @@ MeshMap DFISEParser::read_meshes(const std::string& file_name) {
                 size = 3;
                 break;
             case 3: /* rectangle */
-                size = 4;
-                break;
             case 5: /* tetrahedron */
                 size = 4;
                 break;
             case 6: /* pyramid */
-                size = 5;
-                break;
             case 7: /* prism */
                 size = 5;
                 break;
@@ -319,7 +315,7 @@ MeshMap DFISEParser::read_meshes(const std::string& file_name) {
                 }
 
                 if(size == 3 || size == 2) {
-                    if(element_idx >= static_cast<long>(edges.size())) {
+                    if(std::cmp_greater_equal(element_idx, edges.size())) {
                         throw std::runtime_error("edge index is higher than number of faces");
                     }
                     auto edge = edges[static_cast<size_t>(element_idx)];
@@ -330,7 +326,7 @@ MeshMap DFISEParser::read_meshes(const std::string& file_name) {
                     element.push_back(edge.second);
                 }
                 if(size == 4) {
-                    if(element_idx >= static_cast<long>(faces.size())) {
+                    if(std::cmp_greater_equal(element_idx, faces.size())) {
                         throw std::runtime_error("face index is higher than number of faces");
                     }
                     auto face = faces[static_cast<size_t>(element_idx)];
@@ -369,8 +365,8 @@ MeshMap DFISEParser::read_meshes(const std::string& file_name) {
     for(auto& name_region_vertices : regions_vertices) {
         auto region_vertices = name_region_vertices.second;
 
-        std::sort(region_vertices.begin(), region_vertices.end());
-        auto iter = std::unique(region_vertices.begin(), region_vertices.end());
+        std::ranges::sort(region_vertices);
+        auto iter = std::ranges::unique(region_vertices).begin();
         region_vertices.erase(iter, region_vertices.end());
 
         std::vector<Point> ret_vector;
@@ -426,7 +422,7 @@ FieldMap DFISEParser::read_fields(const std::string& file_name, const std::strin
         }
 
         // Check if line with begin of section
-        if(line.find('{') != std::string::npos) {
+        if(line.find('{') != std::string::npos) { // NOLINT(readability-container-contains)
             // Search for new simple headers
             auto base_regex = std::regex("([a-zA-Z]+) \\{");
             std::smatch base_match;
@@ -454,7 +450,7 @@ FieldMap DFISEParser::read_fields(const std::string& file_name, const std::strin
                 auto header_data = base_match[2].str();
 
                 if(header_string == "Dataset") {
-                    std::string const data_type = header_data.substr(1, header_data.size() - 2);
+                    const std::string data_type = header_data.substr(1, header_data.size() - 2);
                     LOG(DEBUG) << "Opening dataset of type " << data_type;
 
                     if(data_type == "ElectricField") {
@@ -467,6 +463,8 @@ FieldMap DFISEParser::read_fields(const std::string& file_name, const std::strin
                         main_section = DFSection::DONOR_CONCENTRATION;
                     } else if(data_type == "AcceptorConcentration") {
                         main_section = DFSection::ACCEPTOR_CONCENTRATION;
+                    } else if(data_type == "ActiveDopingConcentration") {
+                        main_section = DFSection::ACTIVE_DOPING_CONCENTRATION;
                     } else {
                         main_section = DFSection::IGNORED;
                     }
@@ -487,7 +485,7 @@ FieldMap DFISEParser::read_fields(const std::string& file_name, const std::strin
         }
 
         // Look for key data pairs
-        if(line.find('=') != std::string::npos) {
+        if(line.find('=') != std::string::npos) { // NOLINT(readability-container-contains)
             auto base_regex = std::regex(R"(([a-zA-Z]+)\s+=\s+([\S ]+))");
             std::smatch base_match;
             if(std::regex_match(line, base_match, base_regex) && base_match.ready()) {
@@ -579,12 +577,26 @@ FieldMap DFISEParser::read_fields(const std::string& file_name, const std::strin
                         main_section = DFSection::IGNORED;
                     }
                 }
+
+                // Filter correct electric field type
+                if(main_section == DFSection::ACTIVE_DOPING_CONCENTRATION) {
+                    observable = "ActiveDopingConcentration";
+                    if(key == "type" && value != "scalar") {
+                        main_section = DFSection::IGNORED;
+                    }
+                    if(key == "dimension" && std::stoul(value) == 1) {
+                        dimension = std::stoul(value);
+                    }
+                    if(key == "dimension" && std::stoul(value) != 1) {
+                        main_section = DFSection::IGNORED;
+                    }
+                }
             }
             continue;
         }
 
         // Look for close of section
-        if(line.find('}') != std::string::npos) {
+        if(line.find('}') != std::string::npos) { // NOLINT(readability-container-contains)
 
             if(main_section == DFSection::ELECTROSTATIC_POTENTIAL && sub_section == DFSection::VALUES) {
                 if(data_count != region_electric_field_num.size()) {
@@ -663,6 +675,19 @@ FieldMap DFISEParser::read_fields(const std::string& file_name, const std::strin
                 region_electric_field_num.clear();
             }
 
+            if(main_section == DFSection::ACTIVE_DOPING_CONCENTRATION && sub_section == DFSection::VALUES) {
+                if(data_count != region_electric_field_num.size()) {
+                    throw std::runtime_error("incorrect number of points");
+                }
+
+                for(size_t i = 0; i < region_electric_field_num.size(); i += 1) {
+                    auto x = region_electric_field_num[i];
+                    region_electric_field_map[region][observable].emplace_back(x, 0, 0);
+                }
+
+                region_electric_field_num.clear();
+            }
+
             // Close section
             if(sub_section != DFSection::NONE) {
                 sub_section = DFSection::NONE;
@@ -680,7 +705,7 @@ FieldMap DFISEParser::read_fields(const std::string& file_name, const std::strin
         // Handle data
         if((main_section == DFSection::ELECTRIC_FIELD || main_section == DFSection::ELECTROSTATIC_POTENTIAL ||
             main_section == DFSection::DOPING_CONCENTRATION || main_section == DFSection::DONOR_CONCENTRATION ||
-            main_section == DFSection::ACCEPTOR_CONCENTRATION) &&
+            main_section == DFSection::ACCEPTOR_CONCENTRATION || main_section == DFSection::ACTIVE_DOPING_CONCENTRATION) &&
            sub_section == DFSection::VALUES) {
             std::stringstream sstr(line);
             double num = NAN;
