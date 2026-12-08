@@ -66,9 +66,5 @@
 #pragma link C++ class allpix::Object::PointerWrapper < allpix::ReducedPixelCharge> + ;
 #pragma link C++ class allpix::Object::BaseWrapper < allpix::ReducedPixelCharge> + ;
 
-#pragma link C++ class allpix::PixelHitWithCharge + ;
-#pragma link C++ class allpix::Object::PointerWrapper < allpix::PixelHitWithCharge> + ;
-#pragma link C++ class allpix::Object::BaseWrapper < allpix::PixelHitWithCharge> + ;
-
 // Vector of Object for internal storage
 #pragma link C++ class std::vector < allpix::Object*> + ;

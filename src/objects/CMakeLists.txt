@@ -32,8 +32,7 @@ ADD_LIBRARY(
     PixelPulse.cpp
     MCParticle.cpp
     MCTrack.cpp
-    ReducedPixelCharge.cpp
-    PixelHitWithCharge.cpp)
+    ReducedPixelCharge.cpp)
 
 # Set compiler options
 TARGET_COMPILE_OPTIONS(AllpixObjects PRIVATE ${ALLPIX_CXX_FLAGS})
@@ -59,7 +58,6 @@ ROOT_GENERATE_DICTIONARY(
     ${CMAKE_CURRENT_SOURCE_DIR}/PixelHit.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/PixelPulse.hpp
 	${CMAKE_CURRENT_SOURCE_DIR}/ReducedPixelCharge.hpp
-	${CMAKE_CURRENT_SOURCE_DIR}/PixelHitWithCharge.hpp
     MODULE
     AllpixObjects
     LINKDEF

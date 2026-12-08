@@ -31,7 +31,6 @@ namespace allpix {
     class PixelCharge : public Object {
         friend class PixelHit;
         friend class PixelPulse;
-        friend class PixelHitWithCharge;
 
     public:
         /**

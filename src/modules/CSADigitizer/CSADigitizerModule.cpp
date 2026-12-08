@@ -41,7 +41,6 @@
 #include "core/utils/unit.h"
 #include "objects/PixelCharge.hpp"
 #include "objects/PixelHit.hpp"
-#include "objects/PixelHitWithCharge.hpp"
 #include "objects/PixelPulse.hpp"
 #include "tools/ROOT.h"
 
@@ -72,7 +71,7 @@ CSADigitizerModule::CSADigitizerModule(Configuration& config, Messenger* messeng
     config_.setDefault<int>("output_plots_bins", 100);
     config_.setDefault<bool>("sync_event_time", false);
     config_.setDefault<double>("tdc_offset", Units::get(0.0, "ns"));
-    config_.setDefault<bool>("output_pixel_hit_with_charge", false);
+    config_.setDefault<bool>("store_charge", false);
 
 
     if(model_ == DigitizerType::SIMPLE) {
@@ -208,7 +207,7 @@ CSADigitizerModule::CSADigitizerModule(Configuration& config, Messenger* messeng
 
     output_plots_ = config_.get<bool>("output_plots");
     output_pulsegraphs_ = config_.get<bool>("output_pulsegraphs");
-    output_pixel_hit_with_charge_ = config_.get<bool>("output_pixel_hit_with_charge");
+    store_charge_ = config_.get<bool>("store_charge");
 
     // Enable multithreading of this module if multithreading is enabled and no per-event output plots are requested:
     // FIXME: Review if this is really the case or we can still use multithreading
@@ -262,22 +261,7 @@ void CSADigitizerModule::run(Event* event) {
     auto pixel_message = messenger_->fetchMessage<PixelChargeMessage>(this, event);
 
     // Loop through all pixels with charges
-    //std::vector<PixelHit> hits;
-    using HitCollection = std::variant< std::vector<PixelHit>, std::vector<PixelHitWithCharge> >;
-    HitCollection hits;
-    if(output_pixel_hit_with_charge_) {
-        hits = std::vector<PixelHitWithCharge>{};
-    } else {
-        hits = std::vector<PixelHit>{};
-    }
-
-    /*if(output_pixel_hit_with_charge_) {
-        auto& pixel_hits =
-            std::get<std::vector<PixelHitWithCharge>>(hits);
-    } else {
-        auto& pixel_hits_with_charge =
-            std::get<std::vector<PixelHit>>(hits);
-    }*/
+    std::vector<PixelHit> hits;
 
     std::vector<PixelPulse> pulses;
     for(const auto& pixel_charge : pixel_message->getData()) {
@@ -415,22 +399,18 @@ void CSADigitizerModule::run(Event* event) {
         }
 
         // Add the hit to the hitmap
-        if(output_pixel_hit_with_charge_) {
-             std::get<std::vector<PixelHitWithCharge>>(hits).emplace_back(
+        if(store_charge_) {
+             hits.emplace_back(
                 pixel, time, pixel_charge.getGlobalTime() + std::get<2>(arrival), charge, inputcharge, &pixel_charge);
             }
         else{
-             std::get<std::vector<PixelHit>>(hits).emplace_back(
+             hits.emplace_back(
                 pixel, time, pixel_charge.getGlobalTime() + std::get<2>(arrival), charge, &pixel_charge, &pulses.back());
             }
     }
 
     // Output summary and update statistics
-        if(output_pixel_hit_with_charge_){
-        LOG(INFO) << "Digitized " <<  std::get<std::vector<PixelHitWithCharge>>(hits).size() << " pixel hits";
-        } else {
-        LOG(INFO) << "Digitized " <<  std::get<std::vector<PixelHit>>(hits).size() << " pixel hits";
-        }
+    LOG(INFO) << "Digitized " <<  hits.size() << " pixel hits";
 
     if(!pulses.empty()) {
         // Create and dispatch hit message
@@ -438,13 +418,9 @@ void CSADigitizerModule::run(Event* event) {
         messenger_->dispatchMessage(this, pulses_message, event);
     }
 
-    if(output_pixel_hit_with_charge_ &&!std::get<std::vector<PixelHitWithCharge>>(hits).empty()){
+    if(!hits.empty()){
         // Create and dispatch hit message
-        auto hits_message = std::make_shared<PixelHitWithChargeMessage>(std::move( std::get<std::vector<PixelHitWithCharge>>(hits)), getDetector());
-        messenger_->dispatchMessage(this, hits_message, event);
-    }else if(!output_pixel_hit_with_charge_ &&!std::get<std::vector<PixelHit>>(hits).empty()){
-        // Create and dispatch hit message
-        auto hits_message = std::make_shared<PixelHitMessage>(std::move( std::get<std::vector<PixelHit>>(hits)), getDetector());
+        auto hits_message = std::make_shared<PixelHitMessage>(std::move(hits), getDetector());
         messenger_->dispatchMessage(this, hits_message, event);
     }
 }
