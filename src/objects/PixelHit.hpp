@@ -131,7 +131,7 @@ namespace allpix {
         /**
          * @brief ROOT class definition
          */
-        ClassDefOverride(PixelHit, 7); // NOLINT
+        ClassDefOverride(PixelHit, 8); // NOLINT
         /**
          * @brief Default constructor for ROOT I/O
          */
