@@ -12,17 +12,19 @@
 #define CORRYVRECKAN_EVENT_H
 
 #include "Object.hpp"
+#include "core/module/exceptions.h"
 
 namespace corryvreckan {
 
     class Event : public Object {
 
     public:
-        enum class Position : std::uint8_t {
-            UNKNOWN, // StandardEvent position unknown
-            BEFORE,  // StandardEvent is before current event
-            DURING,  // StandardEvent is during current event
-            AFTER,   // StandardEvent is after current event
+        enum class Position {
+            UNKNOWN,   // Element position cannot be determined from given information
+            BEFORE,    // Element is before current event
+            DURING,    // Element is during current event
+            AFTER,     // Element is after current event
+            UNDEFINED, // Element is during current event but not part of it
         };
 
         /**
@@ -37,7 +39,11 @@ namespace corryvreckan {
          * @param trigger_list Optional list of triggers assigned to this event, containing their ID and timestamps
          */
         Event(double start, double end, std::map<uint32_t, double> trigger_list = std::map<uint32_t, double>())
-            : Object(start), end_(end), trigger_list_(std::move(trigger_list)) {};
+            : Object(start), end_(end), trigger_list_(std::move(trigger_list)) {
+            if(end < start) {
+                throw allpix::ModuleError("Negative Event duration");
+            }
+        };
 
         /**
          * @brief Static member function to obtain base class for storage on the clipboard.
@@ -135,10 +141,44 @@ namespace corryvreckan {
         std::map<uint32_t, double> triggerList() const;
 
         /**
+         * @brief Retrieve list with all tags know to the event
+         * @return Map of tag keys with their corresponding values
+         */
+        std::map<std::string, std::string> tagList() const;
+
+        /**
+         * @brief Bulk-add a new tags to this event
+         *
+         * @param tags Map of tags to be added
+         * Add Key/value tags to the event.
+         **/
+        void addTags(std::map<std::string, std::string> tags);
+
+        /**
+         * @brief Add a new tag to this event
+         *
+         * @param tag_key Key of the tag to be added
+         * @param tag_value Value of the tag to be added
+         * Add Key/value tags to the event.
+         **/
+        void addTag(const std::string& tag_key, const std::string& tag_value);
+
+        /**
+         * @brief Retrieve tag value from this event
+         *
+         * @param tag_key Key of the tag to be read
+         * Get value of tag to the event.
+         **/
+        std::string getTag(const std::string& tag_key);
+
+        /**
          * @brief Print an ASCII representation of Pixel to the given stream
          * @param out Stream to print to
          */
         void print(std::ostream& out) const override;
+
+        void loadHistory() override {};
+        void petrifyHistory() override {};
 
     protected:
         // Timestamp of the end of the event
@@ -147,8 +187,11 @@ namespace corryvreckan {
         // List with all triggers known to the event, containing the trigger ID and its timestamp
         std::map<uint32_t, double> trigger_list_;
 
+        // List with arbitrary key/value tags supplementing the event
+        std::map<std::string, std::string> tags_;
+
         // ROOT I/O class definition - update version number when you change this class!
-        ClassDefOverride(Event, 6); // NOLINT
+        ClassDefOverride(Event, 8); // NOLINT
     };
 } // namespace corryvreckan
 

@@ -31,6 +31,14 @@ double Event::getTriggerTime(uint32_t trigger_id) const { return trigger_list_.f
 
 std::map<uint32_t, double> Event::triggerList() const { return trigger_list_; }
 
+std::map<std::string, std::string> Event::tagList() const { return tags_; }
+
+void Event::addTags(std::map<std::string, std::string> tags) { tags_.insert(tags.begin(), tags.end()); }
+
+void Event::addTag(const std::string& tag_key, const std::string& tag_value) { tags_.emplace(tag_key, tag_value); }
+
+std::string Event::getTag(const std::string& tag_key) { return tags_[tag_key]; }
+
 Event::Position Event::getTimestampPosition(double timestamp) const {
     if(timestamp < start()) {
         return Position::BEFORE;
@@ -51,21 +59,21 @@ Event::Position Event::getFramePosition(double frame_start, double frame_end, bo
         // Return DURING if there is any overlap
         if(frame_end < start()) {
             return Position::BEFORE;
-        }
-        if(end() < frame_start) {
+        } else if(end() < frame_start) {
             return Position::AFTER;
+        } else {
+            return Position::DURING;
         }
-        return Position::DURING;
     }
 
     // Return DURING only if fully covered
     if(frame_start < start()) {
         return Position::BEFORE;
-    }
-    if(end() < frame_end) {
+    } else if(end() < frame_end) {
         return Position::AFTER;
+    } else {
+        return Position::DURING;
     }
-    return Position::DURING;
 }
 
 Event::Position Event::getTriggerPosition(uint32_t trigger_id) const {

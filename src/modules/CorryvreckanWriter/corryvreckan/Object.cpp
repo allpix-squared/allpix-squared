@@ -17,9 +17,9 @@
 
 using namespace corryvreckan;
 
-Object::Object(std::string detectorID) : m_detectorID(std::move(detectorID)) {}
-Object::Object(double timestamp) : m_timestamp(timestamp) {}
-Object::Object(std::string detectorID, double timestamp) : m_detectorID(std::move(detectorID)), m_timestamp(timestamp) {}
+Object::Object(std::string detector_id) : detector_id_(std::move(detector_id)) {}
+Object::Object(double timestamp) : timestamp_(timestamp) {}
+Object::Object(std::string detector_id, double timestamp) : detector_id_(std::move(detector_id)), timestamp_(timestamp) {}
 
 std::ostream& corryvreckan::operator<<(std::ostream& out, const Object& obj) {
     obj.print(out);
