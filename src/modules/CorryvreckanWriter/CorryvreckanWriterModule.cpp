@@ -28,6 +28,7 @@
 
 #include "core/config/Configuration.hpp"
 #include "core/geometry/GeometryManager.hpp"
+#include "core/geometry/HexagonalPixelDetectorModel.hpp"
 #include "core/log/log.h"
 #include "core/messenger/Messenger.hpp"
 #include "core/messenger/delegates.h"
@@ -281,6 +282,9 @@ void CorryvreckanWriterModule::finalize() {
             // Time resolution hard-coded as 5ns due to time structure of written out events: events of length 5ns, with a
             // gap of 10ns in between events
             geometry_file << "time_resolution = 5ns" << '\n';
+            // Spatial resolution is taken as the binary resolution pitch/sqrt(12)
+            geometry_file << "spatial_resolution = " << Units::display(model->getPixelSize().x() / std::sqrt(12.), "um")
+                          << " " << Units::display(model->getPixelSize().y() / std::sqrt(12.), "um") << '\n';
 
             std::string roles;
             if(detector->getName() == reference_) {
@@ -295,6 +299,11 @@ void CorryvreckanWriterModule::finalize() {
             if(!roles.empty()) {
                 geometry_file << "role = " << roles << '\n';
             }
+
+            geometry_file << "coordinates = "
+                          << (std::dynamic_pointer_cast<const HexagonalPixelDetectorModel>(model) == nullptr ? "cartesian"
+                                                                                                             : "hexagonal")
+                          << '\n';
 
             // Get the material budget if available:
             auto budget = getGeometryManager()->getExternalObject<double>(detector->getName(), "material_budget");

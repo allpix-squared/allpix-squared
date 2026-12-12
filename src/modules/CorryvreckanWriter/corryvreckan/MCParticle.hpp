@@ -57,7 +57,7 @@ namespace corryvreckan {
         ROOT::Math::XYZPoint local_end_point_;
 
         // ROOT I/O class definition - update version number when you change this class!
-        ClassDefOverride(MCParticle, 4); // NOLINT
+        ClassDefOverride(MCParticle, 5); // NOLINT
     };
 
     // Vector type declaration
