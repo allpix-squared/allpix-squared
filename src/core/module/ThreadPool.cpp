@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cassert>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <exception>
@@ -93,9 +94,10 @@ void ThreadPool::setPaused(bool pause) {
     run_condition_.notify_all();
 }
 
-void ThreadPool::wait() {
+bool ThreadPool::wait(std::chrono::milliseconds timeout) {
     std::unique_lock<std::mutex> lock{run_mutex_};
-    run_condition_.wait(lock, [this]() { return exception_ptr_ != nullptr || (run_cnt_ == 0 || done_); });
+    return run_condition_.wait_for(
+        lock, timeout, [this]() { return exception_ptr_ != nullptr || (run_cnt_ == 0 || done_); });
 }
 
 /**

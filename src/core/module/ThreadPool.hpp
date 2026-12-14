@@ -14,6 +14,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <exception>
 #include <functional>
 #include <future>
@@ -231,8 +232,10 @@ namespace allpix {
 
         /**
          * @brief Waits for the worker threads to finish
+         * @param timeout Maximum time to wait
+         * @return True if the queue is drained, false if the timeout has passed
          */
-        void wait();
+        bool wait(std::chrono::milliseconds timeout);
 
         /**
          * @brief Pause or resume all worker threads.

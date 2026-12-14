@@ -645,13 +645,21 @@ void ModuleManager::run(RandomNumberGenerator& seeder, const std::stop_token& st
     }
 
     std::atomic_bool stop_requested = false;
+    // Check if run was aborted and, if so, discard all events which have not been started yet
+    auto terminate_on_request = [&]() {
+        if(!stop_token.stop_requested() && !stop_requested) {
+            return false;
+        }
+        LOG(INFO) << "Interrupting event loop after " << statistics_.getFinishedEvents()
+                  << " events because of request to terminate";
+        thread_pool_->destroy();
+        return true;
+    };
+
     LOG(STATUS) << "Starting event loop";
     for(uint64_t i = 1 + skip_events; i <= events_total + skip_events; i++) {
         // Check if run was aborted and stop pushing extra events to the threadpool
-        if(stop_token.stop_requested() || stop_requested) {
-            LOG(INFO) << "Interrupting event loop after " << statistics_.getFinishedEvents()
-                      << " events because of request to terminate";
-            thread_pool_->destroy();
+        if(terminate_on_request()) {
             break;
         }
 
@@ -793,7 +801,11 @@ void ModuleManager::run(RandomNumberGenerator& seeder, const std::stop_token& st
     LOG(TRACE) << "All events have been initialized. Waiting for thread pool to finish...";
 
     // Wait for workers to finish
-    thread_pool_->wait();
+    while(!thread_pool_->wait(100ms)) {
+        if(terminate_on_request()) {
+            break;
+        }
+    }
 
     // Check exception for last events
     thread_pool_->checkException();
