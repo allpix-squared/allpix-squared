@@ -172,7 +172,7 @@ void DetectorConstructionG4::build(const std::shared_ptr<G4LogicalVolume>& world
          */
 
         // Get sensor material
-        auto sensor_material_name = allpix::to_string(model->getSensorMaterial());
+        auto sensor_material_name = allpix::transform(allpix::to_string(model->getSensorMaterial()), ::tolower);
         auto* sensor_material = materials.get(sensor_material_name);
         LOG(DEBUG) << " - Sensor material\t\t:\t" << sensor_material_name;
 
