@@ -48,13 +48,16 @@ namespace corryvreckan {
         const ROOT::Math::XYZPoint& getLocalStart() const { return local_start_point_; }
         const ROOT::Math::XYZPoint& getLocalEnd() const { return local_end_point_; }
 
+        void loadHistory() override {};
+        void petrifyHistory() override {};
+
     private:
         int particle_id_{};
         ROOT::Math::XYZPoint local_start_point_;
         ROOT::Math::XYZPoint local_end_point_;
 
         // ROOT I/O class definition - update version number when you change this class!
-        ClassDef(MCParticle, 3); // NOLINT
+        ClassDefOverride(MCParticle, 5); // NOLINT
     };
 
     // Vector type declaration
