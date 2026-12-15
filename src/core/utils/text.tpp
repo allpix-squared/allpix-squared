@@ -99,7 +99,7 @@ namespace allpix {
     }
 
     template <typename T> requires std::is_enum_v<T> std::string to_string_impl(T inp, empty_tag /*unused*/) {
-        return allpix::transform(enum_name(inp), ::tolower);
+        return enum_name(inp);
     }
 
     template <typename T> std::vector<T> split(std::string str, const std::string& delims) {
