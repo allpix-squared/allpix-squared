@@ -11,7 +11,7 @@ module_outputs: ["PropagatedCharge"]
 
 ## Description
 
-Simulates the propagation of electrons and/or holes through the sensitive sensor volume of the detector using pre-calculated probability lookup tables.
+Simulates the propagation of electrons or holes through the sensitive sensor volume of the detector using pre-calculated probability lookup tables.
 The lookup tables, or propagation maps, voxelize the sensor volume and provide a 5x5 pixel large probability map of final charge carrier destinations
 for each of the voxels. These propagation maps can be for instance generated using the *PropagationMapWriter* as well as external tools.
 
@@ -43,7 +43,7 @@ as for other propagation modules.
 * `field_scale`:  Scaling factor of the propagation map in x- and y-direction. By default, the scaling factors are set to
   `{1, 1}` and the field is used with its physical extent stated in the field data file. To scale the field in the
   z-direction, the parameter `mapping_depth` can be used.
-* `field_offset`: Offset of the propagation map in x- and y-direction. With this parameter and the mapping mode `SENSOR`, the field can
+* `field_offset`: Offset of the propagation map from the bottom left corner of the pixel in x- and y-direction in units of pixels. With this parameter and the mapping mode `SENSOR`, the field can
   be shifted e.g. by half a pixel pitch to accommodate for lookup tables which have been simulated starting from the pixel center.
   The shift is applied in positive direction of the respective coordinate.
 
