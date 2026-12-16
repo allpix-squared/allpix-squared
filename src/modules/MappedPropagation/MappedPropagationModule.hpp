@@ -27,10 +27,10 @@ namespace allpix {
      * @ingroup Modules
      * @brief Module which assigns deposited charge carriers to a front-end channel using a pre-calculated mapping table
      */
-    class MappedPropagationModule : public Module {
+    class MappedPropagationModule : public DetectorModule {
     public:
         /**
-         * @brief Constructor for MappedPropagation
+         * @brief Constructor
          *
          * @param config Configuration object for this module as retrieved from the steering file
          * @param messenger Pointer to the messenger object to allow binding to messages on the bus
@@ -53,11 +53,7 @@ namespace allpix {
         void run(Event* event) override;
 
     private:
-        // Pointers to the central geometry manager and the messenger for interaction with the framework core:
-        std::shared_ptr<Detector> detector_;
         std::shared_ptr<const DetectorModel> model_;
-
-        Messenger* messenger_;
 
         /**
          * @brief Read field from a file in init or apf format

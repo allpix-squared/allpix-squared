@@ -24,13 +24,13 @@ using namespace allpix;
 MappedPropagationModule::MappedPropagationModule(Configuration& config,
                                                  Messenger* messenger,
                                                  std::shared_ptr<Detector> detector)
-    : Module(config, detector), detector_(std::move(detector)), messenger_(messenger) {
+    : DetectorModule(config, messenger, std::move(detector)) {
 
     // Enable multithreading
     allow_multithreading();
 
     // Initialize charge propagation mapping table:
-    model_ = detector_->getModel();
+    model_ = getDetector()->getModel();
     mapping_table_.setModel(model_);
 
     // Messages: register for deposited charge messages
@@ -54,23 +54,22 @@ MappedPropagationModule::MappedPropagationModule(Configuration& config,
 
 void MappedPropagationModule::initialize() {
     // Check for loaded fields and warn about their futility:
-    if(detector_->hasElectricField()) {
+    if(getDetector()->hasElectricField()) {
         LOG(WARNING) << "The electric field configured for this detector is not used by this module.";
     }
 
-    if(detector_->hasDopingProfile()) {
+    if(getDetector()->hasDopingProfile()) {
         LOG(WARNING) << "The doping profile configured for this detector is not used by this module.";
     }
 
     // Set mapping depth to full sensor as default:
-    auto model = detector_->getModel();
-    auto mapping_depth = config_.get<double>("mapping_depth", model->getSensorSize().z());
-    if(mapping_depth - model->getSensorSize().z() > 1e-9) {
+    auto mapping_depth = config_.get<double>("mapping_depth", model_->getSensorSize().z());
+    if(mapping_depth - model_->getSensorSize().z() > 1e-9) {
         throw InvalidValueError(config_, "mapping_depth", "mapping depth can not be larger than the sensor thickness");
     }
 
     // Calculate thickness domain
-    auto sensor_max_z = model->getSensorCenter().z() + (model->getSensorSize().z() / 2.0);
+    auto sensor_max_z = model_->getSensorCenter().z() + (model_->getSensorSize().z() / 2.0);
     auto thickness_domain = std::make_pair(sensor_max_z - mapping_depth, sensor_max_z);
 
     // Read field mapping from configuration
@@ -190,7 +189,7 @@ void MappedPropagationModule::run(Event* event) {
             // Locate propagated charges in the center of the pixel, 0.1um below the surface
             auto local_position =
                 model_->getPixelCenter(xpixel + x, ypixel + y).SetZ(model_->getSensorSize().Z() / 2 - 0.0001);
-            auto global_position = detector_->getGlobalPosition(local_position);
+            auto global_position = getDetector()->getGlobalPosition(local_position);
             // Create a new propagated charge and add it to the list
             propagated_charges.emplace_back(local_position,
                                             global_position,
@@ -203,7 +202,7 @@ void MappedPropagationModule::run(Event* event) {
         }
     }
     // Create a new message with propagated charges
-    auto propagated_charge_message = std::make_shared<PropagatedChargeMessage>(std::move(propagated_charges), detector_);
+    auto propagated_charge_message = std::make_shared<PropagatedChargeMessage>(std::move(propagated_charges), getDetector());
 
     // Dispatch the message with propagated charges
     messenger_->dispatchMessage(this, std::move(propagated_charge_message), event);
