@@ -96,8 +96,8 @@ namespace allpix {
             ret_val = function_(ROOT::Math::XYZPoint(x, y, z));
         }
 
-        // Flip vector if necessary
-        flip_vector_components(ret_val, replica_x % 2, replica_y % 2);
+        // Flip components if necessary
+        flip_components(ret_val, replica_x % 2, replica_y % 2);
         return ret_val;
     }
 
@@ -138,8 +138,8 @@ namespace allpix {
             // Fetch the field value from the given index
             ret_val = get_impl(index, std::make_index_sequence<N>{});
 
-            // Flip vector if necessary
-            flip_vector_components(ret_val, flip_x, flip_y);
+            // Flip components if necessary
+            flip_components(ret_val, flip_x, flip_y);
         } else {
             // Calculate the coordinates relative to the reference point:
             auto x = pos.x() - ref.x() + offset_[0];
@@ -309,8 +309,8 @@ namespace allpix {
     /*
      * Vector field template specialization of helper function for field flipping
      */
-    template <> inline void flip_vector_components<ROOT::Math::XYZVector>(ROOT::Math::XYZVector& vec, bool x, bool y) {
-        vec.SetXYZ((x ? -vec.x() : vec.x()), (y ? -vec.y() : vec.y()), vec.z());
+    template <> inline void flip_components<ROOT::Math::XYZVector>(ROOT::Math::XYZVector& comp, bool x, bool y) {
+        comp.SetXYZ((x ? -comp.x() : comp.x()), (y ? -comp.y() : comp.y()), comp.z());
     }
 
     /*
@@ -321,16 +321,16 @@ namespace allpix {
      *  - x only:  each row of five entries is reversed
      *  - y only:  rows 0 <-> 4 and 1 <-> 3 are swapped
      */
-    template <> inline void flip_vector_components<FieldTable>(FieldTable& table, bool x, bool y) {
+    template <> inline void flip_components<FieldTable>(FieldTable& comp, bool x, bool y) {
         if(x && y) {
-            std::reverse(table.begin(), table.end());
+            std::ranges::reverse(comp);
         } else if(x) {
-            for(auto row = table.begin(); row != table.end(); row += 5) {
+            for(auto* row = comp.begin(); row != comp.end(); row += 5) {
                 std::reverse(row, row + 5);
             }
         } else if(y) {
-            std::swap_ranges(table.begin(), table.begin() + 5, table.begin() + 20);
-            std::swap_ranges(table.begin() + 5, table.begin() + 10, table.begin() + 15);
+            std::swap_ranges(comp.begin(), comp.begin() + 5, comp.begin() + 20);
+            std::swap_ranges(comp.begin() + 5, comp.begin() + 10, comp.begin() + 15);
         }
     }
 
@@ -338,6 +338,6 @@ namespace allpix {
      * Scalar field template specialization of helper function for field flipping
      * Here, no inversion of the field components is required
      */
-    template <> inline void flip_vector_components<double>(double& /*unused*/, bool /*unused*/, bool /*unused*/) {}
+    template <> inline void flip_components<double>(double& /*unused*/, bool /*unused*/, bool /*unused*/) {}
 
 } // namespace allpix
