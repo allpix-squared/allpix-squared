@@ -47,9 +47,9 @@ namespace corryvreckan {
          * @brief Required default constructor
          */
         Object() = default;
-        explicit Object(std::string detectorID);
+        explicit Object(std::string detector_id);
         explicit Object(double timestamp);
-        Object(std::string detectorID, double timestamp);
+        Object(std::string detector_id, double timestamp);
 
         /**
          * @brief Required virtual destructor
@@ -86,7 +86,7 @@ namespace corryvreckan {
         /**
          * @brief ROOT class definition
          */
-        ClassDefOverride(Object, 6);
+        ClassDefOverride(Object, 7);
 
         /**
          * @brief Resolve all the history to standard pointers
@@ -96,11 +96,6 @@ namespace corryvreckan {
          * @brief Petrify all the pointers to prepare for persistent storage
          */
         virtual void petrifyHistory() = 0;
-
-    protected:
-        // Member variables
-        std::string detector_id_;
-        double timestamp_{0};
 
         /**
          * @brief Print an ASCII representation of this Object to the given stream
@@ -112,10 +107,15 @@ namespace corryvreckan {
          * @brief Override function to implement ROOT Print()
          * @warning Should not be used inside the framework but might assist in inspecting ROOT files with these objects.
          */
-        void Print(Option_t*) const override {
+        void Print(Option_t* /*options*/) const override {
             print(std::cout);
-            std::cout << std::endl;
+            std::cout << '\n';
         }
+
+    protected:
+        // Member variables
+        std::string detector_id_;
+        double timestamp_{0};
 
     public:
         template <class T> class BaseWrapper {
@@ -172,7 +172,7 @@ namespace corryvreckan {
             virtual ~BaseWrapper() = default;
 
             mutable T* ptr_{}; //! transient value
-            TRef ref_{};
+            TRef ref_;
         };
 
         template <class T> class PointerWrapper : public BaseWrapper<T> {
