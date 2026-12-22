@@ -9,11 +9,11 @@
  * SPDX-License-Identifier: MIT
  */
 
+#include "Event.hpp"
+
 #include <cstdint>
 #include <map>
 #include <ostream>
-
-#include "Event.hpp"
 
 using namespace corryvreckan;
 
@@ -61,9 +61,9 @@ Event::Position Event::getFramePosition(double frame_start, double frame_end, bo
             return Position::BEFORE;
         } else if(end() < frame_start) {
             return Position::AFTER;
-        } else {
-            return Position::DURING;
         }
+
+        return Position::DURING;
     }
 
     // Return DURING only if fully covered
@@ -71,14 +71,15 @@ Event::Position Event::getFramePosition(double frame_start, double frame_end, bo
         return Position::BEFORE;
     } else if(end() < frame_end) {
         return Position::AFTER;
-    } else {
-        return Position::DURING;
     }
+
+    return Position::DURING;
 }
 
 Event::Position Event::getTriggerPosition(uint32_t trigger_id) const {
     // If we have no triggers we cannot make a statement:
     if(trigger_list_.empty()) {
+        // We have not enough information to provide position information.
         return Position::UNKNOWN;
     }
 
@@ -98,8 +99,8 @@ Event::Position Event::getTriggerPosition(uint32_t trigger_id) const {
         return Position::AFTER;
     }
 
-    // We have not enough information to provide position information.
-    return Position::UNKNOWN;
+    // The trigger ID is between first and last, but it's not part of this event:
+    return Position::UNDEFINED;
 }
 
 void Event::print(std::ostream& out) const {
